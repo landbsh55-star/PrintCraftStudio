@@ -14,6 +14,7 @@ import {
   type Vec3,
 } from '../types/scene';
 import { SCREW_SPECS } from './shapeCatalog';
+import { buildSketchHolePolygons, buildSketchOuterPolygon } from './sketchGeometry';
 
 let wasmPromise: Promise<ManifoldToplevel> | null = null;
 let wasmInstance: ManifoldToplevel | null = null;
@@ -1203,6 +1204,52 @@ export function buildLocalManifold(obj: SceneObject): ManifoldType {
 
     case 'sketch': {
       const h = Math.max(0.5, p.height ?? 12);
+      const roundR = Math.max(0, p.sketchRoundness ?? 0);
+
+      // Structured Sketch Studio v2 path: exact rounded/curved outer outline + clean boolean subtraction of cutout holes
+      if (p.sketchData && p.sketchData.nodes.length >= 2) {
+        const outerPts = buildSketchOuterPolygon(p.sketchData, roundR);
+        if (outerPts.length < 3) {
+          return M.Manifold.cube([20, 20, h], true).translate([0, 0, h / 2]);
+        }
+        const outerContour: [number, number][] = outerPts.map((pt) => [pt.x, pt.y]);
+        let cs: CrossSectionType = new M.CrossSection([outerContour], 'Positive');
+        if (cs.isEmpty()) {
+          cs.delete();
+          return M.Manifold.cube([20, 20, h], true).translate([0, 0, h / 2]);
+        }
+
+        const holePolys = buildSketchHolePolygons(p.sketchData.holes ?? []);
+        if (holePolys.length > 0) {
+          const holeSections: CrossSectionType[] = [];
+          for (const hp of holePolys) {
+            const hc = new M.CrossSection([hp.map((pt) => [pt.x, pt.y] as [number, number])], 'Positive');
+            if (!hc.isEmpty()) {
+              holeSections.push(hc);
+            } else {
+              hc.delete();
+            }
+          }
+          if (holeSections.length > 0) {
+            const holesUnion = holeSections.length === 1 ? holeSections[0] : M.CrossSection.union(holeSections);
+            if (holeSections.length > 1) holeSections.forEach((hs) => hs.delete());
+            const subtracted = cs.subtract(holesUnion);
+            holesUnion.delete();
+            if (!subtracted.isEmpty()) {
+              cs.delete();
+              cs = subtracted;
+            } else {
+              subtracted.delete();
+            }
+          }
+        }
+
+        const solid = cs.extrude(h);
+        cs.delete();
+        return solid;
+      }
+
+      // Legacy / SVG-import path (backwards-compatible)
       const rawPolys = p.polygons ?? [];
       const contours: [number, number][][] = [];
       for (const poly of rawPolys) {
@@ -1218,7 +1265,6 @@ export function buildLocalManifold(obj: SceneObject): ManifoldType {
         cs.delete();
         return M.Manifold.cube([20, 20, h], true).translate([0, 0, h / 2]);
       }
-      const roundR = Math.max(0, p.sketchRoundness ?? 0);
       if (roundR > 0.2) {
         const shrunk = cs.offset(-roundR, 'Round', 2, 16);
         if (!shrunk.isEmpty()) {

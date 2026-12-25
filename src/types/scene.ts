@@ -70,6 +70,35 @@ export interface Point2D {
   y: number;
 }
 
+export interface SketchNode {
+  x: number;
+  y: number;
+  /** Perpendicular bulge in mm at midpoint of edge i -> (i+1)%N; 0 or omitted = straight edge */
+  curveBulge?: number;
+}
+
+export type SketchHoleKind = 'circle' | 'slot' | 'rect' | 'polygon';
+
+export interface SketchHole {
+  id: string;
+  kind: SketchHoleKind;
+  x: number;
+  y: number;
+  diameter?: number;
+  screwSize?: 'M2' | 'M2.5' | 'M3' | 'M4' | 'M5' | 'M6' | 'M8';
+  width?: number;
+  height?: number;
+  rotationDeg?: number;
+  cornerRadius?: number;
+  points?: Point2D[];
+}
+
+export interface SketchDataV2 {
+  nodes: SketchNode[];
+  holes: SketchHole[];
+  mirrorX?: boolean;
+}
+
 export interface CustomMeshData {
   /** Flat Float32 vertices [x0,y0,z0, ...] stored as plain number[] for JSON serialization */
   vertProperties: number[];
@@ -127,6 +156,7 @@ export interface ShapeParams {
   // 2D Sketch / SVG polygons (array of closed contours)
   polygons?: Point2D[][];
   sketchRoundness?: number;
+  sketchData?: SketchDataV2;
 
   // Baked boolean / imported STL / hollow / split mesh
   meshData?: CustomMeshData;

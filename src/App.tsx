@@ -58,6 +58,7 @@ export function App() {
   const toast = useStudioStore((s) => s.toast);
 
   const [sketchOpen, setSketchOpen] = useState(false);
+  const [editingSketch, setEditingSketch] = useState<SceneObject | null>(null);
   const [generatorKind, setGeneratorKind] = useState<GeneratorKind | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
   const [hollowOpen, setHollowOpen] = useState(false);
@@ -291,6 +292,7 @@ export function App() {
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (sketchOpen) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -334,9 +336,10 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [sketchOpen]);
 
   const selectedObj = selectedIds.length === 1 ? objects.find((o) => o.id === selectedIds[0]) : undefined;
+  const activePrinter = useStudioStore((s) => s.getActivePrinter)();
   const solidCount = objects.filter((o) => o.visible && !o.isHole).length;
   const holeCount = objects.filter((o) => o.visible && o.isHole).length;
   const selectedSolidCount = objects.filter((o) => selectedIds.includes(o.id) && o.visible && !o.isHole).length;
@@ -356,7 +359,10 @@ export function App() {
 
       <div className="relative flex min-h-0 flex-1">
         <LeftPanel
-          onOpenSketch={() => setSketchOpen(true)}
+          onOpenSketch={() => {
+            setEditingSketch(null);
+            setSketchOpen(true);
+          }}
           onImportSTL={handleImportSTL}
           onImportSVG={handleImportSVG}
           onOpenGenerator={(k) => setGeneratorKind(k)}
@@ -403,16 +409,41 @@ export function App() {
           )}
         </main>
 
-        <RightInspector onOpenSplit={() => setSplitOpen(true)} />
+        <RightInspector
+          onOpenSplit={() => setSplitOpen(true)}
+          onEditSketch={(obj) => {
+            setEditingSketch(obj);
+            setSketchOpen(true);
+          }}
+        />
       </div>
 
       {/* Modals */}
       {sketchOpen && (
         <SketchModal
-          onClose={() => setSketchOpen(false)}
+          initialObject={editingSketch}
+          printerBed={{ x: activePrinter.bedX, y: activePrinter.bedY }}
+          onClose={() => {
+            setSketchOpen(false);
+            setEditingSketch(null);
+          }}
           onCreate={(obj) => {
             useStudioStore.getState().addCustomObjects([obj], true, `Created 3D Sketch "${obj.name}"!`);
             useStudioStore.getState().requestCamera('fit');
+          }}
+          onUpdate={(id, newName, paramsPatch) => {
+            const store = useStudioStore.getState();
+            const existing = store.objects.find((o) => o.id === id);
+            if (!existing) return;
+            store.updateObject(
+              id,
+              {
+                name: newName,
+                params: { ...existing.params, ...paramsPatch },
+              },
+              true
+            );
+            store.showToast(`Updated 2D Sketch "${newName}"!`, 'success');
           }}
         />
       )}

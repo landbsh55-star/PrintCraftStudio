@@ -20,6 +20,7 @@ async function run() {
     const generators = await vite.ssrLoadModule('/src/engine/generators.ts');
     const exporters = await vite.ssrLoadModule('/src/engine/exporters.ts');
     const printability = await vite.ssrLoadModule('/src/engine/printability.ts');
+    const sketchGeo = await vite.ssrLoadModule('/src/engine/sketchGeometry.ts');
     const sceneTypes = await vite.ssrLoadModule('/src/types/scene.ts');
 
     await engine.initManifoldEngine();
@@ -81,7 +82,144 @@ async function run() {
     };
     const sketchM = engine.computeObjectMetrics(sketchObj);
     assert(sketchM.isManifold && sketchM.volumeMm3 > 1000, 'Sketch extrusion failed');
-    console.log(`[PASS] 2D Sketch Extrude | vol=${(sketchM.volumeMm3 / 1000).toFixed(2)} cm³`);
+    console.log(`[PASS] 2D Sketch Extrude (legacy polygons) | vol=${(sketchM.volumeMm3 / 1000).toFixed(2)} cm³`);
+
+    // 2b. Test Sketch Studio v2: all presets, curves, mirror symmetry, cutout holes, roundness & legacy conversion
+    for (const preset of Object.values(sketchGeo.SKETCH_PRESETS)) {
+      const finalized = sketchGeo.finalizeSketchForScene(preset.data, preset.roundness);
+      const val = sketchGeo.validateSketch(finalized.sketchData, preset.roundness);
+      assert(val.valid && !val.selfIntersecting, `Preset ${preset.label} invalid or self-intersecting`);
+      const pObj = {
+        ...sketchObj,
+        id: `preset_${preset.label}`,
+        name: preset.label,
+        params: {
+          height: preset.height,
+          sketchRoundness: preset.roundness,
+          polygons: finalized.polygons,
+          sketchData: finalized.sketchData,
+        },
+      };
+      const pm = engine.computeObjectMetrics(pObj);
+      assert(pm.isManifold && pm.volumeMm3 > 200, `Preset ${preset.label} failed manifold check`);
+      assert(Math.abs(pm.min.z) < 0.05, `Preset ${preset.label} should sit flat on Z=0`);
+      if (preset.data.mirrorX) {
+        assert(
+          Math.abs(pm.min.x + pm.max.x) < 0.15,
+          `Mirrored preset ${preset.label} should be symmetric around X=0, got [${pm.min.x}, ${pm.max.x}]`
+        );
+      }
+      console.log(
+        `  [PASS] Sketch Preset "${preset.label}" | ${pm.size.x.toFixed(1)}×${pm.size.y.toFixed(1)}×${pm.size.z.toFixed(1)} mm | vol=${(pm.volumeMm3 / 1000).toFixed(2)} cm³`
+      );
+    }
+
+    // Verify holes (circle, slot, rect, custom polygon + overlapping holes) cleanly subtract volume without collapsing under outer roundness
+    const plateNoHoles = {
+      ...sketchObj,
+      id: 'sketch_v2_noholes',
+      params: {
+        height: 10,
+        sketchRoundness: 4,
+        sketchData: {
+          mirrorX: false,
+          nodes: [
+            { x: -40, y: -25 },
+            { x: 40, y: -25 },
+            { x: 40, y: 25 },
+            { x: -40, y: 25 },
+          ],
+          holes: [],
+        },
+      },
+    };
+    const plateWithHoles = {
+      ...plateNoHoles,
+      id: 'sketch_v2_holes',
+      params: {
+        ...plateNoHoles.params,
+        sketchData: {
+          ...plateNoHoles.params.sketchData,
+          holes: [
+            { id: 'c1', kind: 'circle', x: -30, y: -15, diameter: 4.25, screwSize: 'M4' },
+            { id: 'c2', kind: 'circle', x: -28, y: -15, diameter: 4.25 }, // intentionally overlapping c1
+            { id: 's1', kind: 'slot', x: 0, y: 0, width: 24, height: 6, rotationDeg: 30 },
+            { id: 'r1', kind: 'rect', x: 24, y: 12, width: 12, height: 8, cornerRadius: 1.5, rotationDeg: 15 },
+            {
+              id: 'p1',
+              kind: 'polygon',
+              x: 24,
+              y: -12,
+              points: [
+                { x: 20, y: -16 },
+                { x: 30, y: -16 },
+                { x: 25, y: -7 },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    const mNoHoles = engine.computeObjectMetrics(plateNoHoles);
+    const mWithHoles = engine.computeObjectMetrics(plateWithHoles);
+    assert(mNoHoles.isManifold && mWithHoles.isManifold, 'Sketch v2 plate not manifold');
+    assert(mWithHoles.volumeMm3 < mNoHoles.volumeMm3 - 1500, 'Sketch v2 cutout holes did not reduce volume as expected');
+
+    // Verify curved edge changes width & volume symmetrically in both outward (-8) and inward (+8) directions
+    const curvedOutward = {
+      ...sketchObj,
+      id: 'sketch_v2_curved_out',
+      params: {
+        height: 12,
+        sketchRoundness: 2,
+        sketchData: {
+          mirrorX: true,
+          nodes: [
+            { x: 0, y: -20 },
+            { x: 30, y: -20, curveBulge: -8 },
+            { x: 30, y: 20 },
+            { x: 0, y: 20 },
+          ],
+          holes: [{ id: 'ch1', kind: 'circle', x: 0, y: 0, diameter: 10 }],
+        },
+      },
+    };
+    const curvedInward = {
+      ...curvedOutward,
+      id: 'sketch_v2_curved_in',
+      params: {
+        ...curvedOutward.params,
+        sketchData: {
+          ...curvedOutward.params.sketchData,
+          nodes: [
+            { x: 0, y: -20 },
+            { x: 30, y: -20, curveBulge: 8 },
+            { x: 30, y: 20 },
+            { x: 0, y: 20 },
+          ],
+        },
+      },
+    };
+    const mCurvedOut = engine.computeObjectMetrics(curvedOutward);
+    const mCurvedIn = engine.computeObjectMetrics(curvedInward);
+    assert(mCurvedOut.isManifold && Math.abs(mCurvedOut.size.x - 76) < 0.4, `Expected outward curved width ~76mm, got ${mCurvedOut.size.x}`);
+    assert(mCurvedIn.isManifold && mCurvedIn.volumeMm3 < mCurvedOut.volumeMm3 - 4000, 'Expected inward curve volume < outward curve volume');
+    assert(Math.abs(mCurvedOut.min.x + mCurvedOut.max.x) < 0.15, 'Curved mirrored sketch not symmetric');
+    const curvedMirror = curvedOutward;
+
+    // Verify extractRightHalfForMirror & legacy polygon conversion
+    const legacyConv = sketchGeo.sketchDataFromLegacyPolygons(sketchObj.params.polygons);
+    assert.strictEqual(legacyConv.nodes.length, 6, 'Legacy polygon conversion node count mismatch');
+    const extractedHalf = sketchGeo.extractRightHalfForMirror(plateNoHoles.params.sketchData.nodes);
+    const mirroredBack = sketchGeo.buildSketchOuterPolygon({ nodes: extractedHalf, holes: [], mirrorX: true }, 0);
+    const mb = sketchGeo.computePointsBounds(mirroredBack);
+    assert(Math.abs(mb.width - 80) < 0.2 && Math.abs(mb.height - 50) < 0.2, `Mirror extraction failed: ${mb.width}x${mb.height}`);
+
+    // Verify Sketch v2 exports cleanly to both STL and 3MF
+    const skStl = exporters.exportToBinarySTL([plateWithHoles], true);
+    const sk3mf = await exporters.exportTo3MF([plateWithHoles, curvedMirror], false);
+    assert(skStl.byteLength > 200 && sk3mf.byteLength > 500, 'Sketch v2 STL/3MF export failed');
+    console.log(`[PASS] Sketch Studio v2 (curves, mirror, 4 hole types, overlap, roundness, STL/3MF export)`);
 
     // 3. Test Boolean Combine (Box + Cylinder Hole)
     const baseBox = {

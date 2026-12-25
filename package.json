@@ -1,7 +1,7 @@
 {
   "name": "printcraft-studio",
   "productName": "PrintCraft Studio",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Easy-to-use, watertight 3D print design studio for functional projects, organizers, enclosures, and custom parts.",
   "main": "electron/main.cjs",
   "author": "PrintCraft Studio",

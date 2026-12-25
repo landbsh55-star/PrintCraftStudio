@@ -7,6 +7,7 @@ import {
   Copy,
   Crosshair,
   Info,
+  PencilRuler,
   Scale,
   ShieldCheck,
   Trash2,
@@ -23,6 +24,7 @@ import {
 
 interface RightInspectorProps {
   onOpenSplit: () => void;
+  onEditSketch: (obj: SceneObject) => void;
 }
 
 const NumField: React.FC<{
@@ -94,7 +96,7 @@ const SliderParam: React.FC<{
   </div>
 );
 
-export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit }) => {
+export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onEditSketch }) => {
   const objects = useStudioStore((s) => s.objects);
   const selectedIds = useStudioStore((s) => s.selectedIds);
   const metricsMap = useStudioStore((s) => s.metricsMap);
@@ -629,13 +631,28 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit }) =
           </div>
         );
 
-      case 'sketch':
+      case 'sketch': {
+        const holeCount = p.sketchData?.holes?.length ?? Math.max(0, (p.polygons?.length ?? 1) - 1);
+        const ptCount = p.sketchData?.nodes?.length ?? p.polygons?.[0]?.length ?? 0;
         return (
           <div className="space-y-2.5">
+            <button
+              onClick={() => onEditSketch(obj)}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-500/20 py-2 text-xs font-semibold text-sky-200 ring-1 ring-sky-500/40 transition hover:bg-sky-500/30"
+            >
+              <PencilRuler className="h-3.5 w-3.5" />
+              <span>Edit 2D Sketch</span>
+            </button>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-[11px] text-slate-400">
+              {ptCount} outline pts
+              {p.sketchData?.mirrorX ? ' (Mirrored)' : ''}
+              {holeCount > 0 ? ` • ${holeCount} cutout hole${holeCount === 1 ? '' : 's'}` : ''}
+            </div>
             <SliderParam label="Extrude Height" value={p.height ?? 12} min={0.8} max={180} step={0.5} onChange={(v) => setP({ height: v })} />
-            <SliderParam label="Smooth Corner Roundness" value={p.sketchRoundness ?? 0} min={0} max={12} step={0.5} onChange={(v) => setP({ sketchRoundness: v })} />
+            <SliderParam label="Smooth Corner Roundness" value={p.sketchRoundness ?? 0} min={0} max={15} step={0.5} onChange={(v) => setP({ sketchRoundness: v })} />
           </div>
         );
+      }
 
       case 'customMesh':
         return (
