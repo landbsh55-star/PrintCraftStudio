@@ -1,0 +1,33 @@
+{
+  "appId": "com.printcraft.studio",
+  "productName": "PrintCraft Studio",
+  "asar": false,
+  "directories": {
+    "output": "installer",
+    "buildResources": "build"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "build/icon.png",
+    "build/icon.ico",
+    "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "node_modules/manifold-3d/manifold.wasm",
+      "to": "manifold.wasm"
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "zip",
+        "arch": ["x64"]
+      }
+    ],
+    "signAndEditExecutable": false,
+    "icon": "build/icon.ico",
+    "artifactName": "PrintCraft-Studio-${version}-win-x64.zip"
+  }
+}

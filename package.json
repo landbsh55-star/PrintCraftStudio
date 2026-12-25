@@ -1,0 +1,98 @@
+{
+  "name": "printcraft-studio",
+  "productName": "PrintCraft Studio",
+  "version": "1.2.0",
+  "description": "Easy-to-use, watertight 3D print design studio for functional projects, organizers, enclosures, and custom parts.",
+  "main": "electron/main.cjs",
+  "author": "PrintCraft Studio",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build:web": "node scripts/generate-icon.mjs && vite build",
+    "electron": "electron .",
+    "test:engine": "node scripts/test-engine.mjs",
+    "gen:icon": "node scripts/generate-icon.mjs",
+    "dist:win": "npm run build:web && electron-builder --win nsis",
+    "dist:win:portable": "npm run build:web && electron-builder --win zip --config build/portable.json",
+    "dist:mac": "npm run build:web && electron-builder --mac dmg"
+  },
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.511.0",
+    "manifold-3d": "^3.2.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "three": "^0.176.0",
+    "zustand": "^5.0.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@types/three": "^0.176.0",
+    "@vitejs/plugin-react": "^4.5.0",
+    "electron": "^36.2.1",
+    "electron-builder": "^26.0.12",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  },
+  "build": {
+    "appId": "com.printcraft.studio",
+    "productName": "PrintCraft Studio",
+    "asar": true,
+    "directories": {
+      "output": "installer",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "node_modules/manifold-3d/manifold.wasm",
+        "to": "manifold.wasm"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "PrintCraft-Studio-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PrintCraft Studio",
+      "artifactName": "PrintCraft-Studio-Setup-${version}.exe"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.graphics-design",
+      "artifactName": "PrintCraft-Studio-${version}-mac-${arch}.dmg"
+    },
+    "fileAssociations": [
+      {
+        "ext": "pc3d",
+        "name": "PrintCraft 3D Project",
+        "description": "PrintCraft Studio 3D Design Project"
+      }
+    ]
+  }
+}

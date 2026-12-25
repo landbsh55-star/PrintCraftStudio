@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#7dd3fc"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0369a1"/>
+      <stop offset="100%" stop-color="#075985"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="232" height="232" rx="52" fill="url(#bg)" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="4"/>
+  <polygon points="128,150 218,186 128,222 38,186" fill="#1e3a5f" stroke="#38bdf8" stroke-opacity="0.3" stroke-width="2"/>
+  <polygon points="128,50 198,90 128,130 58,90" fill="url(#top)"/>
+  <polygon points="58,90 128,130 128,204 58,164" fill="url(#left)"/>
+  <polygon points="198,90 198,164 128,204 128,130" fill="url(#right)"/>
+</svg>

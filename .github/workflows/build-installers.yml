@@ -1,0 +1,111 @@
+name: Build Windows & Mac Installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows (.exe Installer + Portable .zip)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Copy manifold.wasm to public
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path public | Out-Null
+          Copy-Item node_modules/manifold-3d/manifold.wasm public/manifold.wasm -Force
+
+      - name: Typecheck & verify 3D geometry engine
+        run: |
+          npx tsc --noEmit
+          npm run test:engine
+
+      - name: Build Windows NSIS .exe Installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npm run dist:win
+
+      - name: Build Windows Portable .zip
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npm run dist:win:portable
+
+      - name: Upload Windows installers as build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrintCraft-Studio-Windows
+          path: |
+            installer/PrintCraft-Studio-Setup-*.exe
+            installer/PrintCraft-Studio-*-win-x64.zip
+
+  build-mac:
+    name: Build macOS (.dmg Apple Silicon & Intel)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Copy manifold.wasm to public
+        run: |
+          mkdir -p public
+          cp node_modules/manifold-3d/manifold.wasm public/manifold.wasm
+
+      - name: Typecheck & verify 3D geometry engine
+        run: |
+          npx tsc --noEmit
+          npm run test:engine
+
+      - name: Build macOS .dmg Installers (Apple Silicon + Intel)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npm run dist:mac
+
+      - name: Upload macOS installers as build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrintCraft-Studio-macOS
+          path: installer/PrintCraft-Studio-*-mac-*.dmg
+
+  release:
+    name: Publish GitHub Release (on v* tag)
+    needs: [build-windows, build-mac]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Create GitHub Release with direct download links
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-files/*

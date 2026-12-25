@@ -1,0 +1,11 @@
+node_modules/
+dist/
+installer/
+build/icon.ico
+build/icon.png
+public/icon-192.png
+public/icon-512.png
+public/manifold.wasm
+*.log
+.DS_Store
+smoke_preview.png
