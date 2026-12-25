@@ -35,6 +35,14 @@ export interface ToastMessage {
   id: number;
   text: string;
   tone: 'info' | 'success' | 'warning' | 'error';
+  actionLabel?: string;
+  actionPath?: string;
+}
+
+export interface SplitPreviewState {
+  objectId: string;
+  axis: 'x' | 'y' | 'z';
+  offsetMm: number;
 }
 
 interface StudioState {
@@ -55,7 +63,9 @@ interface StudioState {
   transformMode: TransformMode;
   snapMm: number; // 0 = free
   xrayMode: boolean;
+  overhangMode: boolean;
   sectionCut: { enabled: boolean; axis: 'x' | 'y' | 'z'; positionMm: number };
+  splitPreview: SplitPreviewState | null;
   cameraRequest: { type: 'iso' | 'top' | 'front' | 'right' | 'fit'; nonce: number } | null;
 
   printerId: string;
@@ -66,13 +76,19 @@ interface StudioState {
 
   // Actions
   setEngineReady: (ready: boolean, error?: string | null) => void;
-  showToast: (text: string, tone?: ToastMessage['tone']) => void;
+  showToast: (
+    text: string,
+    tone?: ToastMessage['tone'],
+    action?: { label: string; path: string }
+  ) => void;
   clearToast: () => void;
 
   setTransformMode: (mode: TransformMode) => void;
   setSnapMm: (snap: number) => void;
   toggleXrayMode: () => void;
+  toggleOverhangMode: () => void;
   setSectionCut: (patch: Partial<{ enabled: boolean; axis: 'x' | 'y' | 'z'; positionMm: number }>) => void;
+  setSplitPreview: (preview: SplitPreviewState | null) => void;
   requestCamera: (type: 'iso' | 'top' | 'front' | 'right' | 'fit') => void;
 
   setPrinterId: (id: string) => void;
@@ -86,6 +102,7 @@ interface StudioState {
 
   addShapeFromCatalog: (kind: ShapeKind) => void;
   addCustomObjects: (objs: SceneObject[], selectNew?: boolean, toastText?: string) => void;
+  replaceGeneratorGroup: (groupId: string, newObjs: SceneObject[], toastText?: string) => void;
   updateObject: (id: string, patch: Partial<SceneObject>, recordUndo?: boolean) => void;
   updateObjectParams: (id: string, paramsPatch: Partial<ShapeParams>, recordUndo?: boolean) => void;
   pushUndoSnapshot: () => void;
@@ -128,8 +145,65 @@ interface StudioState {
   recomputeMetricsForIds: (ids?: string[]) => void;
 }
 
+/** Fast structural-sharing clone: keeps immutable heavy meshData arrays shared across Undo snapshots */
+function cloneObjectLight(o: SceneObject): SceneObject {
+  const { meshData, ...restParams } = o.params;
+  return {
+    ...o,
+    position: { ...o.position },
+    rotation: { ...o.rotation },
+    scale: { ...o.scale },
+    params: {
+      ...JSON.parse(JSON.stringify(restParams)),
+      ...(meshData ? { meshData } : {}),
+    },
+  };
+}
+
 function cloneObjects(objs: SceneObject[]): SceneObject[] {
-  return JSON.parse(JSON.stringify(objs));
+  return objs.map(cloneObjectLight);
+}
+
+const AUTOSAVE_KEY = 'printcraft_autosave_draft_v1';
+
+export function saveAutosaveDraft(project: ProjectFileV1): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const json = JSON.stringify({ savedAt: Date.now(), project });
+    // Skip autosaving huge >3.5MB STL scenes so localStorage never stalls the UI
+    if (json.length > 3_500_000) return;
+    window.localStorage.setItem(AUTOSAVE_KEY, json);
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadAutosaveDraft(): { savedAt: number; project: ProjectFileV1 } | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(AUTOSAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed?.project?.format === 'printcraft-project' &&
+      Array.isArray(parsed.project.objects) &&
+      parsed.project.objects.length > 0
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearAutosaveDraft(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(AUTOSAVE_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 function uid(prefix: string): string {
@@ -176,7 +250,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   transformMode: 'translate',
   snapMm: 1,
   xrayMode: false,
+  overhangMode: false,
   sectionCut: { enabled: false, axis: 'z', positionMm: 25 },
+  splitPreview: null,
   cameraRequest: null,
 
   printerId: 'bambu-a1-mini',
@@ -192,9 +268,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
-  showToast: (text, tone = 'info') => {
+  showToast: (text, tone = 'info', action) => {
     toastSeq += 1;
-    set({ toast: { id: toastSeq, text, tone } });
+    set({
+      toast: {
+        id: toastSeq,
+        text,
+        tone,
+        ...(action ? { actionLabel: action.label, actionPath: action.path } : {}),
+      },
+    });
   },
 
   clearToast: () => set({ toast: null }),
@@ -202,7 +285,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setTransformMode: (mode) => set({ transformMode: mode }),
   setSnapMm: (snap) => set({ snapMm: snap }),
   toggleXrayMode: () => set((s) => ({ xrayMode: !s.xrayMode })),
+  toggleOverhangMode: () => set((s) => ({ overhangMode: !s.overhangMode })),
   setSectionCut: (patch) => set((s) => ({ sectionCut: { ...s.sectionCut, ...patch } })),
+  setSplitPreview: (preview) => set({ splitPreview: preview }),
   requestCamera: (type) => set({ cameraRequest: { type, nonce: Date.now() + Math.random() } }),
 
   setPrinterId: (id) => set({ printerId: id, dirty: true }),
@@ -317,6 +402,52 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       dirty: true,
     });
     get().recomputeMetricsForIds(objs.map((o) => o.id));
+    if (toastText) get().showToast(toastText, 'success');
+  },
+
+  replaceGeneratorGroup: (groupId, newObjs, toastText) => {
+    if (newObjs.length === 0) return;
+    const s = get();
+    const existingGroup = s.objects.filter((o) => o.params.generatorMeta?.groupId === groupId);
+    const oldPrimary =
+      existingGroup.find((o) => o.params.generatorMeta?.role === 'primary') ?? existingGroup[0];
+
+    // Preserve user color & placement nicely while keeping consistent groupId
+    const adjusted = newObjs.map((o) => {
+      const role = o.params.generatorMeta?.role ?? 'primary';
+      const oldMatch = existingGroup.find((e) => e.params.generatorMeta?.role === role);
+      return {
+        ...o,
+        color: oldMatch?.color ?? o.color,
+        position:
+          newObjs.length === 1 && oldPrimary
+            ? { ...oldPrimary.position }
+            : o.position,
+        rotation:
+          newObjs.length === 1 && oldPrimary
+            ? { ...oldPrimary.rotation }
+            : o.rotation,
+        params: {
+          ...o.params,
+          generatorMeta: o.params.generatorMeta
+            ? { ...o.params.generatorMeta, groupId }
+            : undefined,
+        },
+      };
+    });
+
+    const nextObjects = [
+      ...s.objects.filter((o) => o.params.generatorMeta?.groupId !== groupId),
+      ...adjusted,
+    ];
+    set({
+      historyPast: [...s.historyPast.slice(-59), cloneObjects(s.objects)],
+      historyFuture: [],
+      objects: nextObjects,
+      selectedIds: adjusted.map((o) => o.id),
+      dirty: true,
+    });
+    get().recomputeMetricsForIds(adjusted.map((o) => o.id));
     if (toastText) get().showToast(toastText, 'success');
   },
 
@@ -1193,11 +1324,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     if (s.historyPast.length === 0) return;
     const previous = s.historyPast[s.historyPast.length - 1];
     const nextPast = s.historyPast.slice(0, -1);
+    const prevIds = new Set(previous.map((o) => o.id));
     set({
       historyPast: nextPast,
       historyFuture: [cloneObjects(s.objects), ...s.historyFuture.slice(0, 59)],
       objects: previous,
-      selectedIds: [],
+      selectedIds: s.selectedIds.filter((id) => prevIds.has(id)),
       dirty: true,
       metricsMap: computeAllMetrics(previous, s.engineReady),
     });
@@ -1209,11 +1341,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     if (s.historyFuture.length === 0) return;
     const next = s.historyFuture[0];
     const nextFuture = s.historyFuture.slice(1);
+    const nextIds = new Set(next.map((o) => o.id));
     set({
       historyPast: [...s.historyPast.slice(-59), cloneObjects(s.objects)],
       historyFuture: nextFuture,
       objects: next,
-      selectedIds: [],
+      selectedIds: s.selectedIds.filter((id) => nextIds.has(id)),
       dirty: true,
       metricsMap: computeAllMetrics(next, s.engineReady),
     });

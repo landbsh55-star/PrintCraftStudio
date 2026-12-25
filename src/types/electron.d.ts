@@ -19,6 +19,9 @@ export interface ElectronAPI {
     content?: string;
     data?: Uint8Array;
   }>;
+  openPath?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
+  openExternal?: (url: string) => Promise<{ ok: boolean }>;
+  setDirty?: (dirty: boolean) => void;
   onOpenProjectFile: (
     callback: (payload: { filePath: string; name: string; content: string }) => void
   ) => () => void;

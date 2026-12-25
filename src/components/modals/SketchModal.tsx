@@ -28,6 +28,7 @@ import {
   type Point2D,
   type SceneObject,
   type ShapeParams,
+  type Sketch3DMode,
   type SketchDataV2,
   type SketchHole,
   type SketchHoleKind,
@@ -290,7 +291,7 @@ export const SketchModal: React.FC<SketchModalProps> = ({
       if (shiftDown && orthoAnchor) {
         pt = applyOrthoLock(raw, orthoAnchor, snapStep);
       }
-      if (clampMirror && sketch.mirrorX) {
+      if (clampMirror && (sketch.mirrorX || sketch.mode === 'revolve')) {
         pt = { x: Math.max(0, pt.x), y: pt.y };
       }
       return pt;
@@ -466,8 +467,34 @@ export const SketchModal: React.FC<SketchModalProps> = ({
     return { xs, ys };
   }, [viewCenter, viewSpanMm, gridStepMm]);
 
+  const sketchMode: Sketch3DMode = sketch.mode ?? 'solid';
+  const isRightSideOnly = Boolean(sketch.mirrorX || sketchMode === 'revolve');
+
+  const handleSet3DMode = (nextMode: Sketch3DMode) => {
+    commitSketch((prev) => {
+      if (nextMode === 'revolve') {
+        const rightNodes = prev.nodes.every((n) => n.x >= -0.05)
+          ? prev.nodes.map((n) => ({ ...n, x: Math.max(0, n.x) }))
+          : extractRightHalfForMirror(prev.nodes);
+        return {
+          ...prev,
+          nodes: rightNodes,
+          mirrorX: false,
+          mode: 'revolve',
+        };
+      }
+      return {
+        ...prev,
+        mode: nextMode,
+        ...(nextMode === 'wall' && !prev.wallThickness ? { wallThickness: 3 } : {}),
+      };
+    });
+    setSelectedVertexIdx(null);
+  };
+
   // Helper to toggle Mirror X smoothly without losing geometry
   const handleToggleMirrorX = () => {
+    if (sketchMode === 'revolve') return;
     commitSketch((prev) => {
       if (prev.mirrorX) {
         // Turn OFF: bake full mirrored outline into independent editable nodes
@@ -1084,11 +1111,18 @@ export const SketchModal: React.FC<SketchModalProps> = ({
 
                 <button
                   onClick={handleToggleMirrorX}
-                  title="Mirror outline symmetrically across X = 0"
+                  disabled={sketchMode === 'revolve'}
+                  title={
+                    sketchMode === 'revolve'
+                      ? 'Spin 360° already revolves your right-side profile all the way around X = 0'
+                      : 'Mirror outline symmetrically across X = 0'
+                  }
                   className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                    sketch.mirrorX
-                      ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/70'
-                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    sketchMode === 'revolve'
+                      ? 'cursor-not-allowed bg-slate-900 text-slate-600'
+                      : sketch.mirrorX
+                        ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/70'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                   }`}
                 >
                   <FlipHorizontal2 className="h-3.5 w-3.5" />
@@ -1255,18 +1289,35 @@ export const SketchModal: React.FC<SketchModalProps> = ({
                   pointerEvents="none"
                 />
 
-                {/* Shaded Left Mirror Guide when Mirror L/R is ON */}
-                {sketch.mirrorX && (() => {
+                {/* Shaded Left Guide when Mirror L/R or Spin 360° is ON */}
+                {isRightSideOnly && (() => {
                   const axis = mmToSvg({ x: 0, y: 0 });
                   return (
-                    <rect
-                      x={0}
-                      y={0}
-                      width={Math.max(0, axis.sx)}
-                      height={SVG_SIZE}
-                      fill="rgba(34, 211, 238, 0.04)"
-                      pointerEvents="none"
-                    />
+                    <g pointerEvents="none">
+                      <rect
+                        x={0}
+                        y={0}
+                        width={Math.max(0, axis.sx)}
+                        height={SVG_SIZE}
+                        fill={
+                          sketchMode === 'revolve'
+                            ? 'rgba(168, 85, 247, 0.06)'
+                            : 'rgba(34, 211, 238, 0.04)'
+                        }
+                      />
+                      {sketchMode === 'revolve' && axis.sx > 30 && (
+                        <text
+                          x={axis.sx - 8}
+                          y={24}
+                          textAnchor="end"
+                          fontSize={10}
+                          fill="#c084fc"
+                          className="font-semibold"
+                        >
+                          Spins 360° around X = 0 →
+                        </text>
+                      )}
+                    </g>
                   );
                 })()}
 
@@ -1904,36 +1955,99 @@ export const SketchModal: React.FC<SketchModalProps> = ({
                     </div>
                   </div>
 
-                  {/* 3D Extrude Height */}
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-300">3D Extrude Height</span>
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="number"
-                          min={0.8}
-                          max={250}
-                          step={0.5}
-                          value={height}
-                          onChange={(e) => {
-                            const v = parseFloat(e.target.value);
-                            if (!Number.isNaN(v)) setHeight(Math.max(0.8, v));
-                          }}
-                          className="w-16 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-right font-mono text-xs text-sky-300 outline-none focus:border-sky-400"
-                        />
-                        <span className="text-[10px] text-slate-500">mm</span>
-                      </div>
+                  {/* Simple 3D Mode Picker: Solid / Hollow Wall / Spin 360° */}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-medium text-slate-300">How to Make it 3D</span>
+                    <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-950 p-1">
+                      {(
+                        [
+                          ['solid', 'Solid'],
+                          ['wall', 'Hollow Wall'],
+                          ['revolve', 'Spin 360°'],
+                        ] as const
+                      ).map(([m, lbl]) => (
+                        <button
+                          key={m}
+                          onClick={() => handleSet3DMode(m)}
+                          className={`rounded-md py-1.5 text-[11px] font-semibold transition ${
+                            sketchMode === m
+                              ? m === 'revolve'
+                                ? 'bg-purple-500 text-white'
+                                : 'bg-sky-500 text-slate-950'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
                     </div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={120}
-                      step={0.5}
-                      value={Math.min(120, height)}
-                      onChange={(e) => setHeight(Number(e.target.value))}
-                      className="w-full"
-                    />
+                    {sketchMode === 'revolve' && (
+                      <p className="text-[10px] leading-snug text-purple-300/90">
+                        Draw the right half-profile (X ≥ 0) to spin into a round knob, cup, funnel, or pulley.
+                      </p>
+                    )}
                   </div>
+
+                  {/* Wall Thickness when Hollow Wall mode is active */}
+                  {sketchMode === 'wall' && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-300">Wall Thickness</span>
+                        <span className="font-mono text-sky-300">
+                          {(sketch.wallThickness ?? 3).toFixed(1)} mm
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1.0}
+                        max={12}
+                        step={0.2}
+                        value={sketch.wallThickness ?? 3}
+                        onPointerDown={() => {
+                          setUndoPast((p) => [...p.slice(-49), cloneSketch(sketch)]);
+                          setUndoFuture([]);
+                        }}
+                        onChange={(e) => {
+                          const wt = parseFloat(e.target.value);
+                          setSketch((prev) => ({ ...prev, wallThickness: wt }));
+                        }}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
+                  {/* 3D Extrude Height (hidden for Spin 360° since profile Y determines height) */}
+                  {sketchMode !== 'revolve' && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-300">3D Extrude Height</span>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={0.8}
+                            max={250}
+                            step={0.5}
+                            value={height}
+                            onChange={(e) => {
+                              const v = parseFloat(e.target.value);
+                              if (!Number.isNaN(v)) setHeight(Math.max(0.8, v));
+                            }}
+                            className="w-16 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-right font-mono text-xs text-sky-300 outline-none focus:border-sky-400"
+                          />
+                          <span className="text-[10px] text-slate-500">mm</span>
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={120}
+                        step={0.5}
+                        value={Math.min(120, height)}
+                        onChange={(e) => setHeight(Number(e.target.value))}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
 
                   {/* Smooth Corner Roundness (Live Preview!) */}
                   <div className="space-y-1">

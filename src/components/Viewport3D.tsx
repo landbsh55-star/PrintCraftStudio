@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import {
+  AlertTriangle,
   Box,
   Compass,
   Eye,
@@ -14,18 +15,25 @@ import {
   Slice,
 } from 'lucide-react';
 import { useStudioStore, type TransformMode } from '../store/useStudioStore';
-import { buildLocalManifold, manifoldToThreeGeometry } from '../engine/manifoldEngine';
+import {
+  buildLocalManifold,
+  buildOverhangOverlayGeometry,
+  manifoldToThreeGeometry,
+} from '../engine/manifoldEngine';
 import type { PrinterPreset, SceneObject } from '../types/scene';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
 interface CachedVisual {
   sig: string;
+  overhangSig: string;
   group: THREE.Group;
   mesh: THREE.Mesh;
   edges: THREE.LineSegments;
+  overhangMesh: THREE.Mesh;
   geometry: THREE.BufferGeometry;
   edgeGeometry: THREE.EdgesGeometry;
+  overhangGeometry: THREE.BufferGeometry;
 }
 
 function geometrySignature(obj: SceneObject): string {
@@ -165,16 +173,21 @@ export const Viewport3D: React.FC = () => {
   const transformRef = useRef<TransformControls | null>(null);
   const bedGroupRef = useRef<THREE.Group | null>(null);
   const objectsRootRef = useRef<THREE.Group | null>(null);
+  const splitPlaneRef = useRef<THREE.Group | null>(null);
   const cacheRef = useRef<Map<string, CachedVisual>>(new Map());
   const isGizmoDraggingRef = useRef(false);
+  const [dragHud, setDragHud] = useState<string | null>(null);
 
   const engineReady = useStudioStore((s) => s.engineReady);
   const objects = useStudioStore((s) => s.objects);
   const selectedIds = useStudioStore((s) => s.selectedIds);
+  const metricsMap = useStudioStore((s) => s.metricsMap);
   const transformMode = useStudioStore((s) => s.transformMode);
   const snapMm = useStudioStore((s) => s.snapMm);
   const xrayMode = useStudioStore((s) => s.xrayMode);
+  const overhangMode = useStudioStore((s) => s.overhangMode);
   const sectionCut = useStudioStore((s) => s.sectionCut);
+  const splitPreview = useStudioStore((s) => s.splitPreview);
   const printerId = useStudioStore((s) => s.printerId);
   const customBed = useStudioStore((s) => s.customBed);
   const cameraRequest = useStudioStore((s) => s.cameraRequest);
@@ -182,8 +195,10 @@ export const Viewport3D: React.FC = () => {
   const setTransformMode = useStudioStore((s) => s.setTransformMode);
   const setSnapMm = useStudioStore((s) => s.setSnapMm);
   const toggleXrayMode = useStudioStore((s) => s.toggleXrayMode);
+  const toggleOverhangMode = useStudioStore((s) => s.toggleOverhangMode);
   const setSectionCut = useStudioStore((s) => s.setSectionCut);
   const requestCamera = useStudioStore((s) => s.requestCamera);
+  const activePrinter = useStudioStore((s) => s.getActivePrinter)();
   const clipPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, 0, -1), 25));
 
   // 1. Initialize Three.js WebGL scene once
@@ -262,6 +277,27 @@ export const Viewport3D: React.FC = () => {
     scene.add(tc.getHelper());
     transformRef.current = tc;
 
+    const updateDragHud = () => {
+      const attached = tc.object;
+      if (!isGizmoDraggingRef.current || !attached) return;
+      const mode = useStudioStore.getState().transformMode;
+      if (mode === 'translate') {
+        setDragHud(
+          `Move: X ${attached.position.x.toFixed(1)}  •  Y ${attached.position.y.toFixed(1)}  •  Z ${attached.position.z.toFixed(1)} mm`
+        );
+      } else if (mode === 'rotate') {
+        setDragHud(
+          `Rotate: X ${THREE.MathUtils.radToDeg(attached.rotation.x).toFixed(0)}°  •  Y ${THREE.MathUtils.radToDeg(attached.rotation.y).toFixed(0)}°  •  Z ${THREE.MathUtils.radToDeg(attached.rotation.z).toFixed(0)}°`
+        );
+      } else {
+        setDragHud(
+          `Scale: ${Math.max(0.05, attached.scale.x).toFixed(2)}×  •  ${Math.max(0.05, attached.scale.y).toFixed(2)}×  •  ${Math.max(0.05, attached.scale.z).toFixed(2)}×`
+        );
+      }
+    };
+
+    tc.addEventListener('objectChange', updateDragHud);
+
     tc.addEventListener('dragging-changed', (event: any) => {
       const dragging = Boolean(event.value);
       orbit.enabled = !dragging;
@@ -269,7 +305,9 @@ export const Viewport3D: React.FC = () => {
       const store = useStudioStore.getState();
       if (dragging) {
         store.pushUndoSnapshot();
+        updateDragHud();
       } else {
+        setDragHud(null);
         // Commit final transform to store
         const attached = tc.object;
         if (attached && attached.userData?.objectId) {
@@ -367,6 +405,7 @@ export const Viewport3D: React.FC = () => {
       cacheRef.current.forEach((v) => {
         v.geometry.dispose();
         v.edgeGeometry.dispose();
+        v.overhangGeometry.dispose();
       });
       cacheRef.current.clear();
       renderer.dispose();
@@ -412,8 +451,10 @@ export const Viewport3D: React.FC = () => {
         root.remove(cached.group);
         cached.geometry.dispose();
         cached.edgeGeometry.dispose();
+        cached.overhangGeometry.dispose();
         (cached.mesh.material as THREE.Material).dispose();
         (cached.edges.material as THREE.Material).dispose();
+        (cached.overhangMesh.material as THREE.Material).dispose();
         cacheRef.current.delete(id);
       }
     }
@@ -439,6 +480,7 @@ export const Viewport3D: React.FC = () => {
             cached.geometry = geo;
             cached.edgeGeometry = edgeGeo;
             cached.sig = sig;
+            cached.overhangSig = '';
           } else {
             const mat = new THREE.MeshStandardMaterial({
               color: new THREE.Color(obj.color),
@@ -458,13 +500,38 @@ export const Viewport3D: React.FC = () => {
             });
             const edges = new THREE.LineSegments(edgeGeo, edgeMat);
 
+            const overhangGeo = new THREE.BufferGeometry();
+            const overhangMat = new THREE.MeshBasicMaterial({
+              color: 0xf97316,
+              transparent: true,
+              opacity: 0.82,
+              side: THREE.DoubleSide,
+              polygonOffset: true,
+              polygonOffsetFactor: -1,
+              polygonOffsetUnits: -1,
+            });
+            const overhangMesh = new THREE.Mesh(overhangGeo, overhangMat);
+            overhangMesh.visible = false;
+            overhangMesh.renderOrder = 2;
+
             const group = new THREE.Group();
             group.userData.objectId = obj.id;
             group.add(mesh);
             group.add(edges);
+            group.add(overhangMesh);
             root.add(group);
 
-            cached = { sig, group, mesh, edges, geometry: geo, edgeGeometry: edgeGeo };
+            cached = {
+              sig,
+              overhangSig: '',
+              group,
+              mesh,
+              edges,
+              overhangMesh,
+              geometry: geo,
+              edgeGeometry: edgeGeo,
+              overhangGeometry: overhangGeo,
+            };
             cacheRef.current.set(obj.id, cached);
           }
         } catch (err) {
@@ -518,6 +585,28 @@ export const Viewport3D: React.FC = () => {
       mat.clippingPlanes = activePlanes;
       edgeMat.clippingPlanes = activePlanes;
       mat.needsUpdate = true;
+
+      // Sync Overhang Risk overlay mesh when Overhangs mode is ON
+      const ohMat = cached.overhangMesh.material as THREE.MeshBasicMaterial;
+      ohMat.clippingPlanes = activePlanes;
+      if (overhangMode && obj.visible && !obj.isHole) {
+        const ohSig = `${sig}:${obj.rotation.x.toFixed(1)}:${obj.rotation.y.toFixed(1)}:${obj.rotation.z.toFixed(1)}:${obj.scale.x.toFixed(3)}:${obj.scale.y.toFixed(3)}:${obj.scale.z.toFixed(3)}`;
+        if (cached.overhangSig !== ohSig) {
+          try {
+            const nextOhGeo = buildOverhangOverlayGeometry(obj);
+            cached.overhangGeometry.dispose();
+            cached.overhangGeometry = nextOhGeo;
+            cached.overhangMesh.geometry = nextOhGeo;
+            cached.overhangSig = ohSig;
+          } catch {
+            // ignore transient build error
+          }
+        }
+        const posAttr = cached.overhangGeometry.getAttribute('position');
+        cached.overhangMesh.visible = Boolean(posAttr && posAttr.count > 0);
+      } else {
+        cached.overhangMesh.visible = false;
+      }
     }
 
     // Attach TransformControls to single unlocked selected object
@@ -534,7 +623,86 @@ export const Viewport3D: React.FC = () => {
         tc.detach();
       }
     }
-  }, [engineReady, objects, selectedIds, xrayMode, sectionCut]);
+  }, [engineReady, objects, selectedIds, xrayMode, overhangMode, sectionCut]);
+
+  // 3c. Live 3D Split Plane Preview when SplitModal is open
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (splitPlaneRef.current) {
+      scene.remove(splitPlaneRef.current);
+      splitPlaneRef.current.traverse((child: any) => {
+        if (child.geometry) child.geometry.dispose();
+        if (child.material) child.material.dispose();
+      });
+      splitPlaneRef.current = null;
+    }
+    if (!splitPreview) return;
+    const m = metricsMap[splitPreview.objectId];
+    if (!m) return;
+
+    const cx = (m.min.x + m.max.x) / 2;
+    const cy = (m.min.y + m.max.y) / 2;
+    const cz = (m.min.z + m.max.z) / 2;
+    const pad = 20;
+
+    let pw = m.size.y + pad;
+    let ph = m.size.z + pad;
+    let px = cx;
+    let py = cy;
+    let pz = cz;
+    const rot = new THREE.Euler(0, 0, 0);
+
+    if (splitPreview.axis === 'x') {
+      pw = m.size.y + pad;
+      ph = m.size.z + pad;
+      px = cx + splitPreview.offsetMm;
+      rot.set(Math.PI / 2, Math.PI / 2, 0);
+    } else if (splitPreview.axis === 'y') {
+      pw = m.size.x + pad;
+      ph = m.size.z + pad;
+      py = cy + splitPreview.offsetMm;
+      rot.set(Math.PI / 2, 0, 0);
+    } else {
+      pw = m.size.x + pad;
+      ph = m.size.y + pad;
+      pz = cz + splitPreview.offsetMm;
+      rot.set(0, 0, 0);
+    }
+
+    const group = new THREE.Group();
+    const planeGeo = new THREE.PlaneGeometry(Math.max(20, pw), Math.max(20, ph));
+    const planeMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const planeMesh = new THREE.Mesh(planeGeo, planeMat);
+    const borderGeo = new THREE.EdgesGeometry(planeGeo);
+    const borderMat = new THREE.LineBasicMaterial({ color: 0xfbbf24 });
+    const border = new THREE.LineSegments(borderGeo, borderMat);
+
+    group.add(planeMesh);
+    group.add(border);
+    group.position.set(px, py, pz);
+    group.rotation.copy(rot);
+    group.renderOrder = 3;
+    scene.add(group);
+    splitPlaneRef.current = group;
+
+    return () => {
+      if (splitPlaneRef.current) {
+        scene.remove(splitPlaneRef.current);
+        splitPlaneRef.current.traverse((child: any) => {
+          if (child.geometry) child.geometry.dispose();
+          if (child.material) child.material.dispose();
+        });
+        splitPlaneRef.current = null;
+      }
+    };
+  }, [splitPreview, metricsMap]);
 
   // 3b. Update cross-section clipping plane normal/offset smoothly
   useEffect(() => {
@@ -669,7 +837,42 @@ export const Viewport3D: React.FC = () => {
           <Slice className="h-3.5 w-3.5" />
           <span>Cutaway</span>
         </button>
+        <button
+          onClick={toggleOverhangMode}
+          title="Highlight steep downward overhangs (>50°) that may need print supports"
+          className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+            overhangMode
+              ? 'bg-orange-500/25 text-orange-300 ring-1 ring-orange-400/60'
+              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+          }`}
+        >
+          <AlertTriangle className="h-3.5 w-3.5" />
+          <span>Overhangs</span>
+        </button>
       </div>
+
+      {/* Live Drag Readout HUD (Move / Rotate / Scale) */}
+      {dragHud && (
+        <div className="pointer-events-none absolute inset-x-0 top-16 z-20 flex justify-center">
+          <div className="rounded-xl border border-sky-500/50 bg-slate-900/95 px-3.5 py-1.5 font-mono text-xs font-semibold text-sky-200 shadow-2xl backdrop-blur">
+            {dragHud}
+          </div>
+        </div>
+      )}
+
+      {/* Overhangs Helper Pill */}
+      {overhangMode && (
+        <div
+          className={`pointer-events-none absolute left-3 z-10 flex items-center gap-2 rounded-xl border border-orange-500/40 bg-slate-900/90 px-3 py-1.5 text-[11px] text-orange-200 shadow-lg backdrop-blur ${
+            sectionCut.enabled ? 'top-28' : 'top-16'
+          }`}
+        >
+          <span className="h-2.5 w-2.5 rounded-full bg-orange-500" />
+          <span>
+            <strong>Orange</strong> = steep overhang (&gt;50°). Rotate flat or enable Tree Supports in Bambu Studio.
+          </span>
+        </div>
+      )}
 
       {/* Live Cross-Section Slider Pill (when Cutaway is active) */}
       {sectionCut.enabled && (
@@ -690,8 +893,16 @@ export const Viewport3D: React.FC = () => {
           </div>
           <input
             type="range"
-            min={sectionCut.axis === 'z' ? 1 : -90}
-            max={sectionCut.axis === 'z' ? 160 : 90}
+            min={
+              sectionCut.axis === 'z'
+                ? 1
+                : -Math.round((sectionCut.axis === 'x' ? activePrinter.bedX : activePrinter.bedY) / 2)
+            }
+            max={
+              sectionCut.axis === 'z'
+                ? Math.max(160, activePrinter.bedZ)
+                : Math.round((sectionCut.axis === 'x' ? activePrinter.bedX : activePrinter.bedY) / 2)
+            }
             step={1}
             value={sectionCut.positionMm}
             onChange={(e) => setSectionCut({ positionMm: Number(e.target.value) })}

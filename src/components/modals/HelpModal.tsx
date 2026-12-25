@@ -22,9 +22,9 @@ export const HelpModal: React.FC<HelpModalProps> = ({ onClose }) => {
         <div className="max-h-[72vh] space-y-4 overflow-y-auto p-5 text-xs text-slate-300">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
-              <div className="font-bold text-sky-300">1. Add or Generate a Part</div>
+              <div className="font-bold text-sky-300">1. Add, Build, or Sketch a Part</div>
               <p className="mt-1 leading-relaxed text-slate-400">
-                Click any shape in <strong>Shapes</strong>, use a ready-made starter in <strong>Builders</strong> (Boxes, Organizers, Tool Holders, Raspberry Pi / ESP32 Cases), draw a custom outline in <strong>2D Sketch</strong>, or import an existing <strong>.STL / .SVG</strong>.
+                Click any shape in <strong>Shapes</strong>, start a ready-made part in <strong>Builders</strong> (Boxes, Organizers, Tool Holders, RPi / ESP32 Cases — all re-editable!), draw or photo-trace in <strong>2D Sketch Studio</strong>, or import an <strong>.STL / .SVG</strong>.
               </p>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
@@ -40,9 +40,9 @@ export const HelpModal: React.FC<HelpModalProps> = ({ onClose }) => {
               </p>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
-              <div className="font-bold text-emerald-300">4. Export to Bambu Studio</div>
+              <div className="font-bold text-emerald-300">4. Check Overhangs &amp; Export to Bambu Studio</div>
               <p className="mt-1 leading-relaxed text-slate-400">
-                Check the bottom-right <strong>Print Check</strong> panel for bed fit and estimated print time, then click <strong>Export 3MF / STL</strong>. Open the saved <code>.3mf</code> directly in Bambu Studio—scale and orientation are already in exact millimeters!
+                Click <strong>Overhangs</strong> or <strong>Cutaway</strong> above the 3D view to inspect walls and support areas, then click <strong>Export 3MF / STL</strong> and hit <strong>Open in Slicer</strong> to jump right into Bambu Studio in exact millimeters!
               </p>
             </div>
           </div>
@@ -63,8 +63,10 @@ export const HelpModal: React.FC<HelpModalProps> = ({ onClose }) => {
                 ['Ctrl + D', 'Duplicate selected part'],
                 ['Ctrl + Z / Y', 'Undo / Redo'],
                 ['Ctrl + S', 'Save .pc3d project'],
+                ['Ctrl + Shift + S', 'Save a new copy (Save As)'],
                 ['Shift + Click', 'Select multiple parts'],
                 ['Delete', 'Delete selected part(s)'],
+                ['Esc', 'Close any open popup'],
                 ['F', 'Zoom camera to fit design'],
               ].map(([k, desc]) => (
                 <div key={k} className="flex items-center justify-between border-b border-slate-800/60 pb-1">

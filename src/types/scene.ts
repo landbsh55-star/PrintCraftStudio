@@ -93,10 +93,23 @@ export interface SketchHole {
   points?: Point2D[];
 }
 
+export type Sketch3DMode = 'solid' | 'wall' | 'revolve';
+
 export interface SketchDataV2 {
   nodes: SketchNode[];
   holes: SketchHole[];
   mirrorX?: boolean;
+  /** 3D conversion mode: Solid Extrude (default), Hollow Wall Extrude, or Spin 360° Revolve */
+  mode?: Sketch3DMode;
+  /** Wall thickness (mm) when mode === 'wall' */
+  wallThickness?: number;
+}
+
+export interface GeneratorMeta {
+  kind: 'boxLid' | 'organizer' | 'holder' | 'electronics';
+  groupId: string;
+  role: 'primary' | 'lid';
+  config: Record<string, any>;
 }
 
 export interface CustomMeshData {
@@ -160,6 +173,9 @@ export interface ShapeParams {
 
   // Baked boolean / imported STL / hollow / split mesh
   meshData?: CustomMeshData;
+
+  // Optional metadata allowing Quick-Start Builder parts to be re-edited later
+  generatorMeta?: GeneratorMeta;
 }
 
 export interface SceneObject {
@@ -240,6 +256,8 @@ export interface ObjectMetrics {
   surfaceAreaMm2: number;
   triangleCount: number;
   isManifold: boolean;
+  /** Percentage (0..100) of total surface area with steep unsupported overhang (>50° above bed) */
+  overhangAreaPct?: number;
 }
 
 export interface PrintabilityIssue {

@@ -7,6 +7,9 @@ import { buildExportSolids, getManifoldSync, manifoldToCenteredCustomMesh } from
 /** Export visible scene (or selected parts) to Binary STL (millimeters, watertight) */
 export function exportToBinarySTL(objects: SceneObject[], mergeAll = true): Uint8Array {
   const parts = buildExportSolids(objects, mergeAll);
+  if (parts.length === 0) {
+    throw new Error('No solid geometry left to export. Make sure at least one solid is visible and not completely erased by Holes.');
+  }
   let totalTris = 0;
   for (const part of parts) {
     totalTris += part.indices.length / 3;
@@ -85,6 +88,9 @@ function escapeXml(str: string): string {
  */
 export async function exportTo3MF(objects: SceneObject[], mergeAll = false): Promise<Uint8Array> {
   const parts = buildExportSolids(objects, mergeAll);
+  if (parts.length === 0) {
+    throw new Error('No solid geometry left to export. Make sure at least one solid is visible and not completely erased by Holes.');
+  }
   const zip = new JSZip();
 
   const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
@@ -137,7 +143,7 @@ ${tris.join('\n')}
 
   const modelXml = `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
-  <metadata name="Application">PrintCraft Studio 1.0</metadata>
+  <metadata name="Application">PrintCraft Studio 1.4.0</metadata>
   <resources>
     <basematerials id="1">
 ${baseMaterialsXml.join('\n')}

@@ -221,6 +221,125 @@ async function run() {
     assert(skStl.byteLength > 200 && sk3mf.byteLength > 500, 'Sketch v2 STL/3MF export failed');
     console.log(`[PASS] Sketch Studio v2 (curves, mirror, 4 hole types, overlap, roundness, STL/3MF export)`);
 
+    // 2c. Test v1.4.0: Sketch Wall mode, Spin 360° Revolve mode, Concave Sketch Hollow, Overhang detector & Empty-export guard
+    const wallSketch = {
+      ...plateNoHoles,
+      id: 'sketch_v2_wall',
+      params: {
+        height: 20,
+        sketchRoundness: 4,
+        sketchData: {
+          ...plateNoHoles.params.sketchData,
+          mode: 'wall',
+          wallThickness: 3,
+        },
+      },
+    };
+    const mWall = engine.computeObjectMetrics(wallSketch);
+    assert(mWall.isManifold && mWall.volumeMm3 < mNoHoles.volumeMm3 * 1.1, 'Sketch wall mode invalid');
+    console.log(`[PASS] Sketch Hollow Wall mode | vol=${(mWall.volumeMm3 / 1000).toFixed(2)} cm³`);
+
+    const revolveSketch = {
+      ...sketchObj,
+      id: 'sketch_v2_revolve',
+      params: {
+        height: 10,
+        sketchRoundness: 1,
+        sketchData: {
+          mode: 'revolve',
+          mirrorX: false,
+          nodes: [
+            { x: 5, y: 0 },
+            { x: 20, y: 0 },
+            { x: 24, y: 15, curveBulge: -4 },
+            { x: 20, y: 30 },
+            { x: 17, y: 30 },
+            { x: 17, y: 3 },
+            { x: 5, y: 3 },
+          ],
+          holes: [],
+        },
+      },
+    };
+    const mRev = engine.computeObjectMetrics(revolveSketch);
+    assert(mRev.isManifold && Math.abs(mRev.min.z) < 0.05, 'Sketch Spin 360° revolve failed');
+    assert(Math.abs(mRev.size.x - mRev.size.y) < 0.5 && mRev.size.z > 29, `Unexpected revolve dims: ${mRev.size.x}x${mRev.size.y}x${mRev.size.z}`);
+    console.log(`[PASS] Sketch Spin 360° Revolve | ${mRev.size.x.toFixed(1)}×${mRev.size.y.toFixed(1)}×${mRev.size.z.toFixed(1)} mm`);
+
+    // Concave sketch hollow (L-bracket with uniform 2.4mm 2D-offset walls)
+    const concaveSketch = {
+      ...sketchObj,
+      id: 'sketch_concave_l',
+      params: {
+        height: 24,
+        sketchRoundness: 2,
+        sketchData: sketchGeo.SKETCH_PRESETS['L-Bracket'].data,
+      },
+    };
+    const concaveBefore = engine.computeObjectMetrics(concaveSketch).volumeMm3;
+    const concaveHollow = engine.performHollowShell(concaveSketch, 2.4, true);
+    assert(concaveHollow && concaveHollow.meshData.triVerts.length > 0, 'Concave sketch hollow failed');
+    const mConcaveHollow = engine.computeObjectMetrics({
+      ...concaveSketch,
+      id: 'sketch_concave_l_hol',
+      kind: 'customMesh',
+      position: concaveHollow.position,
+      params: { meshData: concaveHollow.meshData },
+    });
+    assert(mConcaveHollow.isManifold && mConcaveHollow.volumeMm3 < concaveBefore * 0.75, 'Concave hollow volume invalid');
+    console.log(`[PASS] Concave 2D-Offset Sketch Hollow | vol ${(concaveBefore / 1000).toFixed(2)} -> ${(mConcaveHollow.volumeMm3 / 1000).toFixed(2)} cm³`);
+
+    // Overhang detection: 45° chamferBox should pass support-free (~0%), while horizontal bridge ledge triggers overhang > 0%
+    const chamferObj = {
+      ...sketchObj,
+      id: 'oh_chamfer',
+      kind: 'chamferBox',
+      params: { width: 40, depth: 40, height: 20, bevel: 3 },
+    };
+    const mChamfer = engine.computeObjectMetrics(chamferObj);
+    assert((mChamfer.overhangAreaPct ?? 0) < 1.0, `45° bevel should not trigger overhang alert, got ${mChamfer.overhangAreaPct}%`);
+
+    const overhangObj = {
+      ...sketchObj,
+      id: 'oh_t_rail',
+      kind: 'tSlotRail',
+      params: { width: 32, depth: 45, height: 14, neckRatio: 0.4 },
+    };
+    const mOverhang = engine.computeObjectMetrics(overhangObj);
+    assert((mOverhang.overhangAreaPct ?? 0) > 5.0, `Expected overhang % > 5 on T-Slot overhang ledges, got ${mOverhang.overhangAreaPct}%`);
+    const ohOverlayGeo = engine.buildOverhangOverlayGeometry(overhangObj);
+    assert(ohOverlayGeo.getAttribute('position').count >= 6, 'Overhang overlay geometry should contain triangles');
+    ohOverlayGeo.dispose();
+    console.log(`[PASS] Overhang Risk Analyzer | chamferBox=${mChamfer.overhangAreaPct}% vs T-Slot=${mOverhang.overhangAreaPct}%`);
+
+    // Empty-export guard when a giant hole erases the entire solid
+    const giantHole = {
+      ...sketchObj,
+      id: 'giant_hole',
+      kind: 'box',
+      isHole: true,
+      params: { width: 200, depth: 200, height: 200 },
+    };
+    let emptyCaught = false;
+    try {
+      exporters.exportToBinarySTL([chamferObj, giantHole], true);
+    } catch {
+      emptyCaught = true;
+    }
+    assert(emptyCaught, 'Expected exportToBinarySTL to throw when holes erase all solids');
+    console.log(`[PASS] Empty-Export Protection Guard`);
+
+    // Re-editable generatorMeta attached on Quick-Start Builders
+    const genBoxCheck = generators.generateBoxAndLid({
+      width: 60, depth: 45, height: 28, wall: 2.4, cornerRadius: 4, includeLid: true, lidStyle: 'lipped', tolerance: 'snug',
+    });
+    assert(
+      genBoxCheck[0].params.generatorMeta?.kind === 'boxLid' &&
+      genBoxCheck[1].params.generatorMeta?.groupId === genBoxCheck[0].params.generatorMeta?.groupId,
+      'Expected matching generatorMeta groupId on Box & Lid'
+    );
+    console.log(`[PASS] Re-Editable Builder Metadata (groupId=${genBoxCheck[0].params.generatorMeta.groupId})`);
+
     // 3. Test Boolean Combine (Box + Cylinder Hole)
     const baseBox = {
       id: 'b1',

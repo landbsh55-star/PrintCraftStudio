@@ -1,9 +1,11 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
 let mainWindow = null;
 let pendingLaunchFile = null;
+let isProjectDirty = false;
+let forceQuit = false;
 
 function findPc3dArg(argv) {
   for (const arg of argv) {
@@ -79,9 +81,55 @@ function createWindow() {
     },
   });
 
-  if (process.platform !== 'darwin') {
+  if (process.platform === 'darwin') {
+    const template = [
+      {
+        label: app.name || 'PrintCraft Studio',
+        submenu: [
+          { role: 'about' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit' },
+        ],
+      },
+      {
+        label: 'Edit',
+        submenu: [
+          { role: 'cut' },
+          { role: 'copy' },
+          { role: 'paste' },
+          { role: 'selectAll' },
+        ],
+      },
+      {
+        label: 'Window',
+        submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }],
+      },
+    ];
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  } else {
     Menu.setApplicationMenu(null);
   }
+
+  mainWindow.on('close', (e) => {
+    if (!forceQuit && isProjectDirty) {
+      const choice = dialog.showMessageBoxSync(mainWindow, {
+        type: 'warning',
+        buttons: ['Cancel', 'Close Without Saving'],
+        defaultId: 0,
+        cancelId: 0,
+        title: 'Unsaved Changes',
+        message: 'You have unsaved changes in PrintCraft Studio.',
+        detail: 'Save your .pc3d project first, or close anyway (an autosave draft will also be offered next time you open the app).',
+      });
+      if (choice === 0) {
+        e.preventDefault();
+      }
+    }
+  });
 
   const devUrl = process.env.PRINTCRAFT_DEV_URL;
   if (devUrl) {
@@ -103,8 +151,35 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => {
+  forceQuit = false;
+});
+
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
+});
+
+ipcMain.on('set-dirty', (_event, dirty) => {
+  isProjectDirty = Boolean(dirty);
+});
+
+ipcMain.handle('open-path', async (_event, filePath) => {
+  if (typeof filePath !== 'string' || !fs.existsSync(filePath)) {
+    return { ok: false, error: 'File not found' };
+  }
+  const err = await shell.openPath(filePath);
+  return { ok: !err, error: err || undefined };
+});
+
+ipcMain.handle('open-external', async (_event, url) => {
+  if (
+    typeof url !== 'string' ||
+    !url.startsWith('https://github.com/landbsh55-star/PrintCraftStudio')
+  ) {
+    return { ok: false };
+  }
+  await shell.openExternal(url);
+  return { ok: true };
 });
 
 // Read manifold.wasm reliably in both packaged (extraResources) and dev modes

@@ -13,8 +13,25 @@ import { ToolsModal, type ActiveToolModal } from './components/modals/ToolsModal
 import { HelpModal } from './components/modals/HelpModal';
 import { initManifoldEngine } from './engine/manifoldEngine';
 import { exportTo3MF, exportToBinarySTL, importSTLBuffer, importSVGText } from './engine/exporters';
-import { useStudioStore } from './store/useStudioStore';
-import type { ProjectFileV1, SceneObject } from './types/scene';
+import {
+  clearAutosaveDraft,
+  loadAutosaveDraft,
+  saveAutosaveDraft,
+  useStudioStore,
+} from './store/useStudioStore';
+import type { GeneratorMeta, ProjectFileV1, SceneObject } from './types/scene';
+
+const APP_VERSION = '1.4.0';
+
+function isNewerSemver(latestTag: string, current: string): boolean {
+  const a = latestTag.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const b = current.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] ?? 0) > (b[i] ?? 0)) return true;
+    if ((a[i] ?? 0) < (b[i] ?? 0)) return false;
+  }
+  return false;
+}
 
 function triggerBrowserDownload(data: Uint8Array | string, filename: string, mime: string) {
   const blob =
@@ -55,17 +72,21 @@ export function App() {
   const selectedIds = useStudioStore((s) => s.selectedIds);
   const metricsMap = useStudioStore((s) => s.metricsMap);
   const projectName = useStudioStore((s) => s.projectName);
+  const dirty = useStudioStore((s) => s.dirty);
   const toast = useStudioStore((s) => s.toast);
 
   const [sketchOpen, setSketchOpen] = useState(false);
   const [editingSketch, setEditingSketch] = useState<SceneObject | null>(null);
   const [generatorKind, setGeneratorKind] = useState<GeneratorKind | null>(null);
+  const [editingGeneratorMeta, setEditingGeneratorMeta] = useState<GeneratorMeta | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
   const [hollowOpen, setHollowOpen] = useState(false);
   const [arrayOpen, setArrayOpen] = useState(false);
   const [activeTool, setActiveTool] = useState<ActiveToolModal | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [recoveryDraft, setRecoveryDraft] = useState<{ savedAt: number; project: ProjectFileV1 } | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<{ version: string; url: string } | null>(null);
 
   // Initialize Manifold WASM engine once at startup
   useEffect(() => {
@@ -76,16 +97,23 @@ export function App() {
         useStudioStore.getState().setEngineReady(true, null);
 
         // If launched by double-clicking a .pc3d file, load it immediately
+        let loadedLaunch = false;
         if (window.electronAPI?.getLaunchFile) {
           const launch = await window.electronAPI.getLaunchFile();
           if (launch?.content) {
             try {
               const parsed = JSON.parse(launch.content) as ProjectFileV1;
               useStudioStore.getState().loadProject(parsed, launch.filePath);
+              loadedLaunch = true;
             } catch {
               // ignore invalid
             }
           }
+        }
+        // Offer recovery draft if scene is empty and an unsaved draft exists from a previous session
+        if (!loadedLaunch && useStudioStore.getState().objects.length === 0) {
+          const draft = loadAutosaveDraft();
+          if (draft) setRecoveryDraft(draft);
         }
       })
       .catch((err) => {
@@ -108,26 +136,89 @@ export function App() {
     };
   }, []);
 
-  // Auto-dismiss toasts after 3.8s
+  // Auto-dismiss toasts (give action toasts extra time so users can click "Open in Slicer")
   useEffect(() => {
     if (!toast) return;
+    const ms = toast.actionLabel ? 7500 : 3800;
     const t = setTimeout(() => {
       if (useStudioStore.getState().toast?.id === toast.id) {
         useStudioStore.getState().clearToast();
       }
-    }, 3800);
+    }, ms);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Save project handler
-  const handleSaveProject = async () => {
+  // Sync unsaved dirty state to Electron window close guard & browser beforeunload
+  useEffect(() => {
+    const hasUnsaved = dirty && objects.length > 0;
+    window.electronAPI?.setDirty?.(hasUnsaved);
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasUnsaved) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty, objects.length]);
+
+  // Debounced autosave draft to localStorage while working on unsaved edits
+  useEffect(() => {
+    if (!dirty || objects.length === 0) return;
+    const t = setTimeout(() => {
+      saveAutosaveDraft(useStudioStore.getState().serializeProject());
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [dirty, objects, projectName]);
+
+  // Quiet non-blocking update check against GitHub Releases (fails silently offline)
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    fetch('https://api.github.com/repos/landbsh55-star/PrintCraftStudio/releases/latest', {
+      signal: ctrl.signal,
+      headers: { Accept: 'application/vnd.github+json' },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.tag_name && data?.html_url && isNewerSemver(String(data.tag_name), APP_VERSION)) {
+          setUpdateInfo({ version: String(data.tag_name), url: String(data.html_url) });
+        }
+      })
+      .catch(() => {
+        // offline or rate-limited — stay completely silent
+      })
+      .finally(() => clearTimeout(timer));
+    return () => {
+      ctrl.abort();
+      clearTimeout(timer);
+    };
+  }, []);
+
+  const confirmDiscardIfDirty = (): boolean => {
+    const s = useStudioStore.getState();
+    if (!s.dirty || s.objects.length === 0) return true;
+    return window.confirm('You have unsaved changes. Continue without saving?');
+  };
+
+  const handleNewProject = () => {
+    if (!confirmDiscardIfDirty()) return;
+    clearAutosaveDraft();
+    setRecoveryDraft(null);
+    useStudioStore.getState().newProject();
+  };
+
+  // Save project handler (forceDialog = Save As)
+  const handleSaveProject = async (forceDialog = false) => {
     const store = useStudioStore.getState();
     const payload = JSON.stringify(store.serializeProject(), null, 2);
     const safeName = `${store.projectName.replace(/[^a-z0-9_\- ]/gi, '_').trim() || 'project'}.pc3d`;
 
-    if (window.electronAPI?.saveDirect && store.projectPath) {
+    if (!forceDialog && window.electronAPI?.saveDirect && store.projectPath) {
       await window.electronAPI.saveDirect({ filePath: store.projectPath, content: payload });
       store.markSaved(store.projectName, store.projectPath);
+      clearAutosaveDraft();
+      setRecoveryDraft(null);
       store.showToast(`Saved "${store.projectName}"`, 'success');
       return;
     }
@@ -142,17 +233,22 @@ export function App() {
       if (!res.canceled && res.filePath) {
         const cleanName = (res.name || safeName).replace(/\.pc3d$/i, '');
         store.markSaved(cleanName, res.filePath);
+        clearAutosaveDraft();
+        setRecoveryDraft(null);
         store.showToast(`Saved "${cleanName}.pc3d"`, 'success');
       }
     } else {
       triggerBrowserDownload(payload, safeName, 'application/json');
       store.markSaved(store.projectName, null);
+      clearAutosaveDraft();
+      setRecoveryDraft(null);
       store.showToast(`Downloaded "${safeName}"`, 'success');
     }
   };
 
   // Open project handler
   const handleOpenProject = async () => {
+    if (!confirmDiscardIfDirty()) return;
     const store = useStudioStore.getState();
     let res: { name?: string; filePath?: string; content?: string } | null = null;
     if (window.electronAPI?.openFileDialog) {
@@ -168,6 +264,8 @@ export function App() {
     if (!res?.content) return;
     try {
       const parsed = JSON.parse(res.content) as ProjectFileV1;
+      clearAutosaveDraft();
+      setRecoveryDraft(null);
       store.loadProject(parsed, res.filePath ?? null);
     } catch {
       store.showToast('Could not read that project file', 'error');
@@ -278,7 +376,13 @@ export function App() {
           isText: false,
         });
         if (!res.canceled) {
-          store.showToast(`Exported watertight "${res.name || fileName}"!`, 'success');
+          store.showToast(
+            `Exported watertight "${res.name || fileName}"!`,
+            'success',
+            res.filePath && window.electronAPI?.openPath
+              ? { label: 'Open in Slicer', path: res.filePath }
+              : undefined
+          );
         }
       } else {
         triggerBrowserDownload(bytes, fileName, 'application/octet-stream');
@@ -289,12 +393,35 @@ export function App() {
     }
   };
 
-  // Global keyboard shortcuts
+  const anyModalOpen = Boolean(
+    sketchOpen || generatorKind || splitOpen || hollowOpen || arrayOpen || activeTool || exportOpen || helpOpen
+  );
+
+  // Global keyboard shortcuts (cleanly paused while any modal is open; Esc closes modals)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (sketchOpen) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (anyModalOpen) {
+        if (e.key === 'Escape' && !sketchOpen) {
+          e.preventDefault();
+          setGeneratorKind(null);
+          setEditingGeneratorMeta(null);
+          setSplitOpen(false);
+          useStudioStore.getState().setSplitPreview(null);
+          setHollowOpen(false);
+          setArrayOpen(false);
+          setActiveTool(null);
+          setExportOpen(false);
+          setHelpOpen(false);
+        }
+        return;
+      }
+      const el = e.target as HTMLInputElement | null;
+      const tag = el?.tagName;
+      const isTypingInput =
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        (tag === 'INPUT' && el?.type !== 'range' && el?.type !== 'checkbox' && el?.type !== 'button');
+      if (isTypingInput) return;
 
       const store = useStudioStore.getState();
       const ctrl = e.ctrlKey || e.metaKey;
@@ -307,7 +434,7 @@ export function App() {
         store.redo();
       } else if (ctrl && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void handleSaveProject();
+        void handleSaveProject(e.shiftKey);
       } else if (ctrl && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         store.duplicateSelected();
@@ -336,7 +463,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sketchOpen]);
+  }, [anyModalOpen, sketchOpen]);
 
   const selectedObj = selectedIds.length === 1 ? objects.find((o) => o.id === selectedIds[0]) : undefined;
   const activePrinter = useStudioStore((s) => s.getActivePrinter)();
@@ -347,14 +474,25 @@ export function App() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
       <TopBar
+        onNewProject={handleNewProject}
         onOpenProject={handleOpenProject}
-        onSaveProject={handleSaveProject}
+        onSaveProject={() => void handleSaveProject(false)}
+        onSaveAsProject={() => void handleSaveProject(true)}
         onOpenExport={() => setExportOpen(true)}
         onOpenHollow={() => setHollowOpen(true)}
         onOpenSplit={() => setSplitOpen(true)}
         onOpenArray={() => setArrayOpen(true)}
         onOpenTool={(t) => setActiveTool(t)}
         onOpenHelp={() => setHelpOpen(true)}
+        updateInfo={updateInfo}
+        onOpenUpdate={() => {
+          if (!updateInfo) return;
+          if (window.electronAPI?.openExternal) {
+            void window.electronAPI.openExternal(updateInfo.url);
+          } else {
+            window.open(updateInfo.url, '_blank', 'noopener,noreferrer');
+          }
+        }}
       />
 
       <div className="relative flex min-h-0 flex-1">
@@ -365,11 +503,45 @@ export function App() {
           }}
           onImportSTL={handleImportSTL}
           onImportSVG={handleImportSVG}
-          onOpenGenerator={(k) => setGeneratorKind(k)}
+          onOpenGenerator={(k) => {
+            setEditingGeneratorMeta(null);
+            setGeneratorKind(k);
+          }}
         />
 
         <main className="relative min-w-0 flex-1">
           <Viewport3D />
+
+          {/* Unsaved Draft Auto-Recovery Banner */}
+          {recoveryDraft && objects.length === 0 && (
+            <div className="absolute inset-x-0 top-16 z-30 flex justify-center px-4">
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/40 bg-slate-900/95 px-4 py-2 text-xs text-slate-200 shadow-2xl backdrop-blur">
+                <span>
+                  Unsaved draft found: <strong className="text-amber-300">{recoveryDraft.project.name}</strong> (
+                  {recoveryDraft.project.objects.length} part
+                  {recoveryDraft.project.objects.length === 1 ? '' : 's'})
+                </span>
+                <button
+                  onClick={() => {
+                    useStudioStore.getState().loadProject(recoveryDraft.project, null);
+                    setRecoveryDraft(null);
+                  }}
+                  className="rounded-lg bg-amber-400 px-3 py-1 font-semibold text-slate-950 hover:bg-amber-300"
+                >
+                  Restore Draft
+                </button>
+                <button
+                  onClick={() => {
+                    clearAutosaveDraft();
+                    setRecoveryDraft(null);
+                  }}
+                  className="rounded-lg bg-slate-800 px-2.5 py-1 text-slate-300 hover:bg-slate-700"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
 
           {!engineReady && (
             <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/90 backdrop-blur">
@@ -393,7 +565,7 @@ export function App() {
           {toast && (
             <div className="pointer-events-none absolute inset-x-0 bottom-11 z-30 flex justify-center">
               <div
-                className={`rounded-xl border px-4 py-2 text-xs font-semibold shadow-2xl backdrop-blur ${
+                className={`pointer-events-auto flex items-center gap-3 rounded-xl border px-4 py-2 text-xs font-semibold shadow-2xl backdrop-blur ${
                   toast.tone === 'success'
                     ? 'border-emerald-500/50 bg-emerald-950/90 text-emerald-200'
                     : toast.tone === 'warning'
@@ -403,7 +575,18 @@ export function App() {
                         : 'border-sky-500/40 bg-slate-900/95 text-sky-200'
                 }`}
               >
-                {toast.text}
+                <span>{toast.text}</span>
+                {toast.actionLabel && toast.actionPath && window.electronAPI?.openPath && (
+                  <button
+                    onClick={() => {
+                      const p = toast.actionPath!;
+                      void window.electronAPI?.openPath?.(p);
+                    }}
+                    className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-emerald-300"
+                  >
+                    {toast.actionLabel}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -414,6 +597,12 @@ export function App() {
           onEditSketch={(obj) => {
             setEditingSketch(obj);
             setSketchOpen(true);
+          }}
+          onEditGenerator={(obj) => {
+            const meta = obj.params.generatorMeta;
+            if (!meta) return;
+            setEditingGeneratorMeta(meta);
+            setGeneratorKind(meta.kind);
           }}
         />
       </div>
@@ -451,10 +640,19 @@ export function App() {
       {generatorKind && (
         <GeneratorModal
           kind={generatorKind}
-          onClose={() => setGeneratorKind(null)}
-          onGenerate={(objs, msg) => {
-            useStudioStore.getState().addCustomObjects(objs, true, msg);
-            useStudioStore.getState().requestCamera('fit');
+          initialMeta={editingGeneratorMeta}
+          printerBed={{ x: activePrinter.bedX, y: activePrinter.bedY, z: activePrinter.bedZ }}
+          onClose={() => {
+            setGeneratorKind(null);
+            setEditingGeneratorMeta(null);
+          }}
+          onGenerate={(objs, msg, replaceGroupId) => {
+            if (replaceGroupId) {
+              useStudioStore.getState().replaceGeneratorGroup(replaceGroupId, objs, msg);
+            } else {
+              useStudioStore.getState().addCustomObjects(objs, true, msg);
+              useStudioStore.getState().requestCamera('fit');
+            }
           }}
         />
       )}
@@ -462,8 +660,18 @@ export function App() {
       {splitOpen && selectedObj && (
         <SplitModal
           partName={selectedObj.name}
-          onClose={() => setSplitOpen(false)}
-          onApply={(opts) => useStudioStore.getState().splitSelected(opts)}
+          partSize={metricsMap[selectedObj.id]?.size}
+          onPreviewChange={(axis, offsetMm) =>
+            useStudioStore.getState().setSplitPreview({ objectId: selectedObj.id, axis, offsetMm })
+          }
+          onClose={() => {
+            setSplitOpen(false);
+            useStudioStore.getState().setSplitPreview(null);
+          }}
+          onApply={(opts) => {
+            useStudioStore.getState().setSplitPreview(null);
+            useStudioStore.getState().splitSelected(opts);
+          }}
         />
       )}
 

@@ -132,6 +132,18 @@ export function analyzePrintability(
         objectId: obj.id,
       });
     }
+
+    // Steep overhang / support check (>50° downward face above bed)
+    if ((m.overhangAreaPct ?? 0) >= 4.0) {
+      issues.push({
+        id: `overhang-${obj.id}`,
+        severity: (m.overhangAreaPct ?? 0) >= 14 ? 'warning' : 'info',
+        title: `"${obj.name}" has overhangs (~${Math.round(m.overhangAreaPct ?? 0)}%)`,
+        detail:
+          'Turn on Overhangs in the top bar to see orange areas. Rotate flat or enable Tree Supports in Bambu Studio.',
+        objectId: obj.id,
+      });
+    }
   }
 
   // Unapplied holes reminder

@@ -1206,9 +1206,12 @@ export function buildLocalManifold(obj: SceneObject): ManifoldType {
       const h = Math.max(0.5, p.height ?? 12);
       const roundR = Math.max(0, p.sketchRoundness ?? 0);
 
-      // Structured Sketch Studio v2 path: exact rounded/curved outer outline + clean boolean subtraction of cutout holes
+      // Structured Sketch Studio v2 path: Solid Extrude, Hollow Wall Extrude, or Spin 360° Revolve
       if (p.sketchData && p.sketchData.nodes.length >= 2) {
-        const outerPts = buildSketchOuterPolygon(p.sketchData, roundR);
+        const mode = p.sketchData.mode ?? 'solid';
+        const effectiveData =
+          mode === 'revolve' ? { ...p.sketchData, mirrorX: false } : p.sketchData;
+        const outerPts = buildSketchOuterPolygon(effectiveData, roundR);
         if (outerPts.length < 3) {
           return M.Manifold.cube([20, 20, h], true).translate([0, 0, h / 2]);
         }
@@ -1217,6 +1220,24 @@ export function buildLocalManifold(obj: SceneObject): ManifoldType {
         if (cs.isEmpty()) {
           cs.delete();
           return M.Manifold.cube([20, 20, h], true).translate([0, 0, h / 2]);
+        }
+
+        // Hollow Wall mode: inset outer contour by wallThickness to create a crisp perimeter wall
+        if (mode === 'wall') {
+          const wt = Math.max(0.8, Math.min(25, p.sketchData.wallThickness ?? 3));
+          const inner = cs.offset(-wt, 'Round', 2, 12);
+          if (!inner.isEmpty()) {
+            const wallRing = cs.subtract(inner);
+            inner.delete();
+            if (!wallRing.isEmpty()) {
+              cs.delete();
+              cs = wallRing;
+            } else {
+              wallRing.delete();
+            }
+          } else {
+            inner.delete();
+          }
         }
 
         const holePolys = buildSketchHolePolygons(p.sketchData.holes ?? []);
@@ -1242,6 +1263,21 @@ export function buildLocalManifold(obj: SceneObject): ManifoldType {
               subtracted.delete();
             }
           }
+        }
+
+        if (mode === 'revolve') {
+          // Clip cleanly to X >= 0 so Manifold revolve around Z axis never self-intersects
+          const clipHalf = M.CrossSection.square([2000, 4000], false).translate([0, -2000]);
+          const posHalf = cs.intersect(clipHalf);
+          clipHalf.delete();
+          cs.delete();
+          if (posHalf.isEmpty()) {
+            posHalf.delete();
+            return M.Manifold.cube([20, 20, h], true).translate([0, 0, h / 2]);
+          }
+          const revolved = posHalf.revolve(48, 360);
+          posHalf.delete();
+          return groundAndCenter(M, revolved);
         }
 
         const solid = cs.extrude(h);
@@ -1405,10 +1441,44 @@ export function manifoldToThreeGeometry(m: ManifoldType): THREE.BufferGeometry {
   return geo;
 }
 
-/** Compute exact world-space bounding box, volume, surface area, and manifold status */
+/** Threshold for steep overhang normal Z: sin(50°) ≈ 0.766 (allows printable 45° bevels) */
+export const OVERHANG_NORMAL_Z_THRESHOLD = -0.766;
+
+/** Compute exact world-space bounding box, volume, surface area, manifold status, and steep overhang % */
 export function computeObjectMetrics(obj: SceneObject): ObjectMetrics {
   const world = buildWorldManifold(obj);
   const b = world.boundingBox();
+  const minZ = b.min[2];
+
+  // Analyze triangles for steep unsupported overhangs (>50° from vertical, >0.6mm above bottom)
+  let totalArea = 0;
+  let overhangArea = 0;
+  const mesh = world.getMesh();
+  const np = mesh.numProp;
+  const vp = mesh.vertProperties;
+  const tv = mesh.triVerts;
+  for (let i = 0; i < tv.length; i += 3) {
+    const i0 = tv[i] * np;
+    const i1 = tv[i + 1] * np;
+    const i2 = tv[i + 2] * np;
+    const x0 = vp[i0], y0 = vp[i0 + 1], z0 = vp[i0 + 2];
+    const x1 = vp[i1], y1 = vp[i1 + 1], z1 = vp[i1 + 2];
+    const x2 = vp[i2], y2 = vp[i2 + 1], z2 = vp[i2 + 2];
+    const ux = x1 - x0, uy = y1 - y0, uz = z1 - z0;
+    const vx = x2 - x0, vy = y2 - y0, vz = z2 - z0;
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    const mag = Math.hypot(nx, ny, nz);
+    if (mag < 1e-8) continue;
+    const triArea = mag * 0.5;
+    totalArea += triArea;
+    const avgZ = (z0 + z1 + z2) / 3;
+    if (avgZ > minZ + 0.6 && nz / mag < OVERHANG_NORMAL_Z_THRESHOLD) {
+      overhangArea += triArea;
+    }
+  }
+
   const metrics: ObjectMetrics = {
     id: obj.id,
     min: { x: b.min[0], y: b.min[1], z: b.min[2] },
@@ -1422,9 +1492,61 @@ export function computeObjectMetrics(obj: SceneObject): ObjectMetrics {
     surfaceAreaMm2: world.surfaceArea(),
     triangleCount: world.numTri(),
     isManifold: world.status() === 'NoError' && !world.isEmpty(),
+    overhangAreaPct: totalArea > 0 ? Number(((overhangArea / totalArea) * 100).toFixed(1)) : 0,
   };
   world.delete();
   return metrics;
+}
+
+/** Build a Three.js BufferGeometry containing only steep overhang triangles (in local object space) */
+export function buildOverhangOverlayGeometry(obj: SceneObject): THREE.BufferGeometry {
+  const local = buildLocalManifold(obj);
+  const mat = buildTransformMatrix(obj);
+  const world = local.transform(mat.elements as any);
+  const b = world.boundingBox();
+  const minWorldZ = b.min[2];
+
+  const localMesh = local.getMesh();
+  const worldMesh = world.getMesh();
+  const lnp = localMesh.numProp;
+  const wnp = worldMesh.numProp;
+  const lvp = localMesh.vertProperties;
+  const wvp = worldMesh.vertProperties;
+  const tv = worldMesh.triVerts;
+
+  const outPositions: number[] = [];
+
+  for (let i = 0; i < tv.length; i += 3) {
+    const a = tv[i], bIdx = tv[i + 1], c = tv[i + 2];
+    const wi0 = a * wnp, wi1 = bIdx * wnp, wi2 = c * wnp;
+    const x0 = wvp[wi0], y0 = wvp[wi0 + 1], z0 = wvp[wi0 + 2];
+    const x1 = wvp[wi1], y1 = wvp[wi1 + 1], z1 = wvp[wi1 + 2];
+    const x2 = wvp[wi2], y2 = wvp[wi2 + 1], z2 = wvp[wi2 + 2];
+    const ux = x1 - x0, uy = y1 - y0, uz = z1 - z0;
+    const vx = x2 - x0, vy = y2 - y0, vz = z2 - z0;
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    const mag = Math.hypot(nx, ny, nz);
+    if (mag < 1e-8) continue;
+    const avgZ = (z0 + z1 + z2) / 3;
+    if (avgZ > minWorldZ + 0.6 && nz / mag < OVERHANG_NORMAL_Z_THRESHOLD) {
+      const li0 = a * lnp, li1 = bIdx * lnp, li2 = c * lnp;
+      outPositions.push(
+        lvp[li0], lvp[li0 + 1], lvp[li0 + 2],
+        lvp[li1], lvp[li1 + 1], lvp[li1 + 2],
+        lvp[li2], lvp[li2 + 1], lvp[li2 + 2]
+      );
+    }
+  }
+
+  local.delete();
+  world.delete();
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(outPositions, 3));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /** Combine selected objects: unions all solids, then subtracts all holes */
@@ -1514,6 +1636,96 @@ export function performHollowShell(
 ): { meshData: CustomMeshData; position: Vec3 } | null {
   const M = getManifoldSync();
   const wt = Math.max(0.8, Math.min(20, wallThickness));
+
+  // Concave-safe exact 2D inset hollowing for extruded 2D sketches (preserves uniform walls on L/U/curved shapes!)
+  if (
+    obj.kind === 'sketch' &&
+    obj.params.sketchData?.mode !== 'revolve' &&
+    Math.abs(obj.rotation.x) < 0.1 &&
+    Math.abs(obj.rotation.y) < 0.1
+  ) {
+    const h = Math.max(0.5, (obj.params.height ?? 12) * Math.abs(obj.scale.z || 1));
+    if (h > wt * (openTop ? 1.25 : 2.1)) {
+      const roundR = Math.max(0, obj.params.sketchRoundness ?? 0);
+      let baseCs: CrossSectionType | null = null;
+      if (obj.params.sketchData && obj.params.sketchData.nodes.length >= 2) {
+        const outerPts = buildSketchOuterPolygon(obj.params.sketchData, roundR);
+        if (outerPts.length >= 3) {
+          baseCs = new M.CrossSection([outerPts.map((pt) => [pt.x, pt.y] as [number, number])], 'Positive');
+        }
+      } else if (obj.params.polygons && obj.params.polygons.length > 0) {
+        const contours = obj.params.polygons
+          .filter((p) => p.length >= 3)
+          .map((p) => p.map((pt) => [pt.x, pt.y] as [number, number]));
+        if (contours.length > 0) {
+          baseCs = new M.CrossSection(contours, 'EvenOdd');
+        }
+      }
+
+      if (baseCs && !baseCs.isEmpty()) {
+        const sxScale = Math.abs(obj.scale.x || 1);
+        const syScale = Math.abs(obj.scale.y || 1);
+        const scaledCs = sxScale !== 1 || syScale !== 1 ? baseCs.scale([sxScale, syScale]) : baseCs;
+        if (scaledCs !== baseCs) baseCs.delete();
+
+        const innerCs = scaledCs.offset(-wt, 'Round', 2, 12);
+        if (!innerCs.isEmpty()) {
+          const outerSolid = scaledCs.extrude(h);
+          const cavH = openTop ? h - wt + 1.5 : h - wt * 2;
+          const innerSolid = innerCs.extrude(cavH).translate([0, 0, wt]);
+          scaledCs.delete();
+          innerCs.delete();
+
+          let hollowed = outerSolid.subtract(innerSolid);
+          outerSolid.delete();
+          innerSolid.delete();
+
+          // Re-apply any sketch cutout holes through the floor/walls cleanly
+          const holePolys = obj.params.sketchData ? buildSketchHolePolygons(obj.params.sketchData.holes ?? []) : [];
+          if (holePolys.length > 0) {
+            const hSecs = holePolys
+              .map((hp) => new M.CrossSection([hp.map((pt) => [pt.x * sxScale, pt.y * syScale] as [number, number])], 'Positive'))
+              .filter((hc) => {
+                if (hc.isEmpty()) { hc.delete(); return false; }
+                return true;
+              });
+            if (hSecs.length > 0) {
+              const hu = hSecs.length === 1 ? hSecs[0] : M.CrossSection.union(hSecs);
+              if (hSecs.length > 1) hSecs.forEach((s) => s.delete());
+              const hCut = hu.extrude(h + 2).translate([0, 0, -1]);
+              hu.delete();
+              const punched = hollowed.subtract(hCut);
+              hCut.delete();
+              if (!punched.isEmpty()) {
+                hollowed.delete();
+                hollowed = punched;
+              } else {
+                punched.delete();
+              }
+            }
+          }
+
+          if (!hollowed.isEmpty()) {
+            // Apply world Z rotation & translation
+            const rotated = Math.abs(obj.rotation.z) > 0.01 ? hollowed.rotate([0, 0, obj.rotation.z]) : hollowed;
+            if (rotated !== hollowed) hollowed.delete();
+            const placed = rotated.translate([obj.position.x, obj.position.y, obj.position.z]);
+            rotated.delete();
+            const out = manifoldToCenteredCustomMesh(placed);
+            placed.delete();
+            return out;
+          }
+          hollowed.delete();
+        } else {
+          scaledCs.delete();
+          innerCs.delete();
+        }
+      } else if (baseCs) {
+        baseCs.delete();
+      }
+    }
+  }
+
   const world = buildWorldManifold(obj);
   const b = world.boundingBox();
   const sx = b.max[0] - b.min[0];

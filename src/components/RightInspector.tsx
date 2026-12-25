@@ -10,6 +10,7 @@ import {
   PencilRuler,
   Scale,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useStudioStore } from '../store/useStudioStore';
@@ -25,6 +26,7 @@ import {
 interface RightInspectorProps {
   onOpenSplit: () => void;
   onEditSketch: (obj: SceneObject) => void;
+  onEditGenerator: (obj: SceneObject) => void;
 }
 
 const NumField: React.FC<{
@@ -45,6 +47,7 @@ const NumField: React.FC<{
         min={min}
         max={max}
         step={step}
+        onFocus={() => useStudioStore.getState().pushUndoSnapshot()}
         onChange={(e) => {
           const n = parseFloat(e.target.value);
           if (!Number.isNaN(n)) onChange(n);
@@ -75,6 +78,7 @@ const SliderParam: React.FC<{
           min={min}
           max={max * 3}
           step={step}
+          onFocus={() => useStudioStore.getState().pushUndoSnapshot()}
           onChange={(e) => {
             const n = parseFloat(e.target.value);
             if (!Number.isNaN(n)) onChange(Math.max(min, n));
@@ -90,13 +94,18 @@ const SliderParam: React.FC<{
       max={max}
       step={step}
       value={Math.min(max, Math.max(min, value))}
+      onPointerDown={() => useStudioStore.getState().pushUndoSnapshot()}
       onChange={(e) => onChange(parseFloat(e.target.value))}
       className="h-1.5 w-full cursor-pointer"
     />
   </div>
 );
 
-export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onEditSketch }) => {
+export const RightInspector: React.FC<RightInspectorProps> = ({
+  onOpenSplit,
+  onEditSketch,
+  onEditGenerator,
+}) => {
   const objects = useStudioStore((s) => s.objects);
   const selectedIds = useStudioStore((s) => s.selectedIds);
   const metricsMap = useStudioStore((s) => s.metricsMap);
@@ -109,6 +118,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onE
   const setStrengthMode = useStudioStore((s) => s.setStrengthMode);
   const updateObject = useStudioStore((s) => s.updateObject);
   const updateObjectParams = useStudioStore((s) => s.updateObjectParams);
+  const pushUndoSnapshot = useStudioStore((s) => s.pushUndoSnapshot);
   const dropSelectedToBed = useStudioStore((s) => s.dropSelectedToBed);
   const dropAllToBed = useStudioStore((s) => s.dropAllToBed);
   const centerSelectedOnBed = useStudioStore((s) => s.centerSelectedOnBed);
@@ -122,14 +132,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onE
   const selectedMetrics = selectedObj ? metricsMap[selectedObj.id] : undefined;
 
   const printer = getActivePrinter();
+  const maxX = Math.max(180, printer.bedX);
+  const maxY = Math.max(180, printer.bedY);
+  const maxZ = Math.max(180, printer.bedZ);
   const report = useMemo(
     () => analyzePrintability(objects, metricsMap, printer, strengthMode),
     [objects, metricsMap, printer, strengthMode]
   );
 
-  const setP = (patch: Partial<ShapeParams>) => {
+  const setP = (patch: Partial<ShapeParams>, recordUndo = false) => {
     if (!selectedObj) return;
-    updateObjectParams(selectedObj.id, patch);
+    updateObjectParams(selectedObj.id, patch, recordUndo);
   };
 
   const renderShapeControls = (obj: SceneObject) => {
@@ -139,9 +152,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onE
       case 'wedge':
         return (
           <div className="space-y-2.5">
-            <SliderParam label="Width (X)" value={p.width ?? 40} min={1} max={180} onChange={(v) => setP({ width: v })} />
-            <SliderParam label="Depth (Y)" value={p.depth ?? 30} min={1} max={180} onChange={(v) => setP({ depth: v })} />
-            <SliderParam label="Height (Z)" value={p.height ?? 20} min={1} max={180} onChange={(v) => setP({ height: v })} />
+            <SliderParam label="Width (X)" value={p.width ?? 40} min={1} max={maxX} onChange={(v) => setP({ width: v })} />
+            <SliderParam label="Depth (Y)" value={p.depth ?? 30} min={1} max={maxY} onChange={(v) => setP({ depth: v })} />
+            <SliderParam label="Height (Z)" value={p.height ?? 20} min={1} max={maxZ} onChange={(v) => setP({ height: v })} />
           </div>
         );
 
@@ -149,9 +162,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onE
       case 'filletBlock':
         return (
           <div className="space-y-2.5">
-            <SliderParam label="Width (X)" value={p.width ?? 50} min={6} max={180} onChange={(v) => setP({ width: v })} />
-            <SliderParam label="Depth (Y)" value={p.depth ?? 36} min={6} max={180} onChange={(v) => setP({ depth: v })} />
-            <SliderParam label="Height (Z)" value={p.height ?? 20} min={4} max={180} onChange={(v) => setP({ height: v })} />
+            <SliderParam label="Width (X)" value={p.width ?? 50} min={6} max={maxX} onChange={(v) => setP({ width: v })} />
+            <SliderParam label="Depth (Y)" value={p.depth ?? 36} min={6} max={maxY} onChange={(v) => setP({ depth: v })} />
+            <SliderParam label="Height (Z)" value={p.height ?? 20} min={4} max={maxZ} onChange={(v) => setP({ height: v })} />
             <SliderParam
               label={obj.kind === 'filletBlock' ? '3D Edge Roundness' : 'Corner Roundness'}
               value={p.cornerRadius ?? 5}
@@ -166,9 +179,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onE
       case 'chamferBox':
         return (
           <div className="space-y-2.5">
-            <SliderParam label="Width (X)" value={p.width ?? 45} min={6} max={180} onChange={(v) => setP({ width: v })} />
-            <SliderParam label="Depth (Y)" value={p.depth ?? 35} min={6} max={180} onChange={(v) => setP({ depth: v })} />
-            <SliderParam label="Height (Z)" value={p.height ?? 22} min={4} max={180} onChange={(v) => setP({ height: v })} />
+            <SliderParam label="Width (X)" value={p.width ?? 45} min={6} max={maxX} onChange={(v) => setP({ width: v })} />
+            <SliderParam label="Depth (Y)" value={p.depth ?? 35} min={6} max={maxY} onChange={(v) => setP({ depth: v })} />
+            <SliderParam label="Height (Z)" value={p.height ?? 22} min={4} max={maxZ} onChange={(v) => setP({ height: v })} />
             <SliderParam label="45° Bevel Size" value={p.bevel ?? 3} min={0.5} max={16} step={0.5} onChange={(v) => setP({ bevel: v })} />
           </div>
         );
@@ -177,8 +190,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onE
       case 'halfCylinder':
         return (
           <div className="space-y-2.5">
-            <SliderParam label="Diameter" value={p.diameter ?? 24} min={2} max={180} step={0.5} onChange={(v) => setP({ diameter: v })} />
-            <SliderParam label="Height" value={p.height ?? 30} min={1} max={180} onChange={(v) => setP({ height: v })} />
+            <SliderParam label="Diameter" value={p.diameter ?? 24} min={2} max={maxX} step={0.5} onChange={(v) => setP({ diameter: v })} />
+            <SliderParam label="Height" value={p.height ?? 30} min={1} max={maxZ} onChange={(v) => setP({ height: v })} />
           </div>
         );
 
@@ -186,7 +199,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onE
       case 'washer':
         return (
           <div className="space-y-2.5">
-            <SliderParam label="Outer Diameter" value={p.diameter ?? 30} min={4} max={180} step={0.5} onChange={(v) => setP({ diameter: v })} />
+            <SliderParam label="Outer Diameter" value={p.diameter ?? 30} min={4} max={maxX} step={0.5} onChange={(v) => setP({ diameter: v })} />
             <SliderParam
               label="Inner Hole Diameter"
               value={p.innerDiameter ?? 22}
@@ -195,7 +208,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onE
               step={0.5}
               onChange={(v) => setP({ innerDiameter: v })}
             />
-            <SliderParam label="Height / Thickness" value={p.height ?? 30} min={0.8} max={180} step={0.5} onChange={(v) => setP({ height: v })} />
+            <SliderParam label="Height / Thickness" value={p.height ?? 30} min={0.8} max={maxZ} step={0.5} onChange={(v) => setP({ height: v })} />
           </div>
         );
 
@@ -622,18 +635,29 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onE
               <input
                 type="text"
                 value={p.text ?? 'TOOLS'}
+                onFocus={pushUndoSnapshot}
                 onChange={(e) => setP({ text: e.target.value })}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-400"
               />
             </label>
+            <label className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200">
+              <span>Bold Letters (Stronger Print)</span>
+              <input
+                type="checkbox"
+                checked={p.bold !== false}
+                onChange={(e) => setP({ bold: e.target.checked }, true)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
             <SliderParam label="Letter Size" value={p.fontSize ?? 16} min={5} max={60} step={0.5} onChange={(v) => setP({ fontSize: v })} />
-            <SliderParam label="Extrude Height" value={p.height ?? 4} min={0.8} max={30} step={0.4} onChange={(v) => setP({ height: v })} />
+            <SliderParam label="Extrude Height" value={p.height ?? 4} min={0.8} max={40} step={0.4} onChange={(v) => setP({ height: v })} />
           </div>
         );
 
       case 'sketch': {
         const holeCount = p.sketchData?.holes?.length ?? Math.max(0, (p.polygons?.length ?? 1) - 1);
         const ptCount = p.sketchData?.nodes?.length ?? p.polygons?.[0]?.length ?? 0;
+        const skMode = p.sketchData?.mode ?? 'solid';
         return (
           <div className="space-y-2.5">
             <button
@@ -644,11 +668,25 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onE
               <span>Edit 2D Sketch</span>
             </button>
             <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-[11px] text-slate-400">
-              {ptCount} outline pts
+              {skMode === 'revolve' ? 'Spin 360°' : skMode === 'wall' ? 'Hollow Wall' : 'Solid'} • {ptCount} pts
               {p.sketchData?.mirrorX ? ' (Mirrored)' : ''}
-              {holeCount > 0 ? ` • ${holeCount} cutout hole${holeCount === 1 ? '' : 's'}` : ''}
+              {holeCount > 0 ? ` • ${holeCount} hole${holeCount === 1 ? '' : 's'}` : ''}
             </div>
-            <SliderParam label="Extrude Height" value={p.height ?? 12} min={0.8} max={180} step={0.5} onChange={(v) => setP({ height: v })} />
+            {skMode !== 'revolve' && (
+              <SliderParam label="Extrude Height" value={p.height ?? 12} min={0.8} max={maxZ} step={0.5} onChange={(v) => setP({ height: v })} />
+            )}
+            {skMode === 'wall' && p.sketchData && (
+              <SliderParam
+                label="Wall Thickness"
+                value={p.sketchData.wallThickness ?? 3}
+                min={0.8}
+                max={16}
+                step={0.2}
+                onChange={(v) =>
+                  setP({ sketchData: { ...p.sketchData!, wallThickness: v } })
+                }
+              />
+            )}
             <SliderParam label="Smooth Corner Roundness" value={p.sketchRoundness ?? 0} min={0} max={15} step={0.5} onChange={(v) => setP({ sketchRoundness: v })} />
           </div>
         );
@@ -656,9 +694,20 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenSplit, onE
 
       case 'customMesh':
         return (
-          <p className="rounded-lg border border-slate-800 bg-slate-950/70 p-2 text-[11px] text-slate-400">
-            Watertight 3D solid. Use <strong>Scale</strong>, <strong>Cut</strong>, <strong>Hollow</strong>, or <strong>Split</strong> to keep editing it.
-          </p>
+          <div className="space-y-2.5">
+            {p.generatorMeta && (
+              <button
+                onClick={() => onEditGenerator(obj)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-500/20 py-2 text-xs font-semibold text-sky-200 ring-1 ring-sky-500/40 transition hover:bg-sky-500/30"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Edit Builder Settings</span>
+              </button>
+            )}
+            <p className="rounded-lg border border-slate-800 bg-slate-950/70 p-2 text-[11px] text-slate-400">
+              Watertight 3D solid. Use <strong>Scale</strong>, <strong>Cut</strong>, <strong>Hollow</strong>, or <strong>Split</strong> to keep editing it.
+            </p>
+          </div>
         );
     }
   };

@@ -19,6 +19,7 @@ import {
   Redo2,
   Ruler,
   Save,
+  SaveAll,
   Scissors,
   Sparkles,
   SquareDashed,
@@ -35,25 +36,33 @@ import { usePwaInstall } from '../hooks/usePwaInstall';
 import type { ActiveToolModal } from './modals/ToolsModal';
 
 interface TopBarProps {
+  onNewProject: () => void;
   onOpenProject: () => void;
   onSaveProject: () => void;
+  onSaveAsProject: () => void;
   onOpenExport: () => void;
   onOpenHollow: () => void;
   onOpenSplit: () => void;
   onOpenArray: () => void;
   onOpenTool: (tool: ActiveToolModal) => void;
   onOpenHelp: () => void;
+  updateInfo?: { version: string; url: string } | null;
+  onOpenUpdate?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
+  onNewProject,
   onOpenProject,
   onSaveProject,
+  onSaveAsProject,
   onOpenExport,
   onOpenHollow,
   onOpenSplit,
   onOpenArray,
   onOpenTool,
   onOpenHelp,
+  updateInfo,
+  onOpenUpdate,
 }) => {
   const [alignOpen, setAlignOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -70,7 +79,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   const customBed = useStudioStore((s) => s.customBed);
   const setCustomBed = useStudioStore((s) => s.setCustomBed);
 
-  const newProject = useStudioStore((s) => s.newProject);
   const undo = useStudioStore((s) => s.undo);
   const redo = useStudioStore((s) => s.redo);
   const combineSelected = useStudioStore((s) => s.combineSelected);
@@ -137,9 +145,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="h-5 w-px bg-slate-800" />
 
         <div className="flex items-center gap-0.5">
-          {toolBtn(newProject, 'New', 'New blank build plate', FilePlus2, false, false, true)}
+          {toolBtn(onNewProject, 'New', 'New blank build plate', FilePlus2, false, false, true)}
           {toolBtn(onOpenProject, 'Open', 'Open saved .pc3d project', FolderOpen, false, false, true)}
           {toolBtn(onSaveProject, 'Save', 'Save project (Ctrl+S)', Save, false, false, true)}
+          {toolBtn(onSaveAsProject, 'Save As', 'Save a new copy as... (Ctrl+Shift+S)', SaveAll, false, false, true)}
         </div>
 
         <div className="h-5 w-px bg-slate-800" />
@@ -466,6 +475,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             </div>
           </>
+        )}
+
+        {updateInfo && onOpenUpdate && (
+          <button
+            onClick={onOpenUpdate}
+            title={`Newer release ${updateInfo.version} is available on GitHub — click to download`}
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-500/20 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/40 transition hover:bg-emerald-500/30"
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span>{updateInfo.version} Ready</span>
+          </button>
         )}
 
         {canInstall && (

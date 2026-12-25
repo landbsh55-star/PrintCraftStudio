@@ -302,16 +302,16 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
             <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3">
               <div className="flex items-center gap-2 text-xs font-semibold text-sky-300">
                 <PencilRuler className="h-4 w-4" />
-                <span>2D Sketch to 3D Part</span>
+                <span>2D Sketch Studio → 3D</span>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                Click points on a millimeter grid to draw any flat outline (cradles, hooks, plates, brackets) with optional smooth rounded corners.
+                Draw &amp; bend curves, mirror left/right, punch M2–M8 screw holes, trace over a calibrated photo, or spin 360° into knobs &amp; cups. Re-editable anytime!
               </p>
               <button
                 onClick={onOpenSketch}
                 className="mt-2.5 w-full rounded-lg bg-sky-500 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
               >
-                Open 2D Sketcher
+                Open 2D Sketch Studio
               </button>
             </div>
 

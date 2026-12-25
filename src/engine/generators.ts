@@ -69,6 +69,8 @@ export function generateBoxAndLid(cfg: BoxLidConfig): SceneObject[] {
 
   const boxBaked = manifoldToCenteredCustomMesh(boxM);
   boxM.delete();
+  const groupId = uid('gen_box');
+  const savedCfg = { ...cfg };
 
   const results: SceneObject[] = [
     {
@@ -82,7 +84,10 @@ export function generateBoxAndLid(cfg: BoxLidConfig): SceneObject[] {
       position: { x: cfg.includeLid ? -(w / 2 + 6) : 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
       scale: { x: 1, y: 1, z: 1 },
-      params: { meshData: boxBaked.meshData },
+      params: {
+        meshData: boxBaked.meshData,
+        generatorMeta: { kind: 'boxLid', groupId, role: 'primary', config: savedCfg },
+      },
     },
   ];
 
@@ -120,7 +125,10 @@ export function generateBoxAndLid(cfg: BoxLidConfig): SceneObject[] {
       position: { x: w / 2 + 6, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
       scale: { x: 1, y: 1, z: 1 },
-      params: { meshData: lidBaked.meshData },
+      params: {
+        meshData: lidBaked.meshData,
+        generatorMeta: { kind: 'boxLid', groupId, role: 'lid', config: savedCfg },
+      },
     });
   }
 
@@ -187,6 +195,7 @@ export function generateOrganizerTray(cfg: OrganizerConfig): SceneObject[] {
 
   const baked = manifoldToCenteredCustomMesh(finalTray);
   finalTray.delete();
+  const groupId = uid('gen_org');
 
   return [
     {
@@ -200,7 +209,10 @@ export function generateOrganizerTray(cfg: OrganizerConfig): SceneObject[] {
       position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
       scale: { x: 1, y: 1, z: 1 },
-      params: { meshData: baked.meshData },
+      params: {
+        meshData: baked.meshData,
+        generatorMeta: { kind: 'organizer', groupId, role: 'primary', config: { ...cfg } },
+      },
     },
   ];
 }
@@ -358,6 +370,7 @@ export function generateHolderBracket(cfg: HolderBracketConfig): SceneObject[] {
 
   const styleName =
     cfg.style === 'cradle' ? 'Tool Cradle Holder' : cfg.style === 'lBracket' ? 'L-Bracket' : 'Wall Hook';
+  const groupId = uid('gen_holder');
 
   return [
     {
@@ -371,7 +384,10 @@ export function generateHolderBracket(cfg: HolderBracketConfig): SceneObject[] {
       position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
       scale: { x: 1, y: 1, z: 1 },
-      params: { meshData: baked.meshData },
+      params: {
+        meshData: baked.meshData,
+        generatorMeta: { kind: 'holder', groupId, role: 'primary', config: { ...cfg } },
+      },
     },
   ];
 }
@@ -486,6 +502,8 @@ export function generateElectronicsCase(cfg: ElectronicsCaseConfig): SceneObject
   shell.delete();
 
   const presetLabel = BOARD_PRESETS[cfg.boardPreset]?.label ?? 'Electronics';
+  const groupId = uid('gen_elec');
+  const savedCfg = { ...cfg };
   const out: SceneObject[] = [
     {
       id: uid('case'),
@@ -498,7 +516,10 @@ export function generateElectronicsCase(cfg: ElectronicsCaseConfig): SceneObject
       position: { x: 0, y: cfg.includeLid ? -(outerW / 2 + 6) : 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
       scale: { x: 1, y: 1, z: 1 },
-      params: { meshData: caseBaked.meshData },
+      params: {
+        meshData: caseBaked.meshData,
+        generatorMeta: { kind: 'electronics', groupId, role: 'primary', config: savedCfg },
+      },
     },
   ];
 
@@ -533,7 +554,10 @@ export function generateElectronicsCase(cfg: ElectronicsCaseConfig): SceneObject
       position: { x: 0, y: outerW / 2 + 6, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
       scale: { x: 1, y: 1, z: 1 },
-      params: { meshData: lidBaked.meshData },
+      params: {
+        meshData: lidBaked.meshData,
+        generatorMeta: { kind: 'electronics', groupId, role: 'lid', config: savedCfg },
+      },
     });
   }
 

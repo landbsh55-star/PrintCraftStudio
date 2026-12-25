@@ -12,5 +12,14 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     target: 'es2022',
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ['three'],
+          jszip: ['jszip'],
+          vendor: ['react', 'react-dom', 'zustand', 'lucide-react'],
+        },
+      },
+    },
   },
 });

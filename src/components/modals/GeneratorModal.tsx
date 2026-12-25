@@ -13,14 +13,16 @@ import {
   type NameplateConfig,
   type OrganizerConfig,
 } from '../../engine/generators';
-import type { FitTolerance, SceneObject } from '../../types/scene';
+import type { FitTolerance, GeneratorMeta, SceneObject } from '../../types/scene';
 
 export type GeneratorKind = 'boxLid' | 'organizer' | 'holder' | 'electronics' | 'nameplate';
 
 interface GeneratorModalProps {
   kind: GeneratorKind;
+  initialMeta?: GeneratorMeta | null;
+  printerBed?: { x: number; y: number; z: number };
   onClose: () => void;
-  onGenerate: (objs: SceneObject[], message: string) => void;
+  onGenerate: (objs: SceneObject[], message: string, replaceGroupId?: string) => void;
 }
 
 const RangeRow: React.FC<{
@@ -79,52 +81,121 @@ const TolerancePicker: React.FC<{ value: FitTolerance; onChange: (t: FitToleranc
   </div>
 );
 
-export const GeneratorModal: React.FC<GeneratorModalProps> = ({ kind, onClose, onGenerate }) => {
-  const [boxCfg, setBoxCfg] = useState<BoxLidConfig>({
-    width: 75,
-    depth: 55,
-    height: 36,
-    wall: 2.4,
-    cornerRadius: 5,
-    includeLid: true,
-    lidStyle: 'lipped',
-    tolerance: 'snug',
-  });
+export const GeneratorModal: React.FC<GeneratorModalProps> = ({
+  kind,
+  initialMeta,
+  printerBed = { x: 180, y: 180, z: 180 },
+  onClose,
+  onGenerate,
+}) => {
+  const isEditing = Boolean(initialMeta && initialMeta.kind === kind);
+  const maxX = Math.max(170, printerBed.x - 4);
+  const maxY = Math.max(170, printerBed.y - 4);
+  const maxZ = Math.max(160, printerBed.z - 10);
 
-  const [orgCfg, setOrgCfg] = useState<OrganizerConfig>({
-    width: 140,
-    depth: 100,
-    height: 34,
-    cols: 3,
-    rows: 2,
-    wall: 2.2,
-    cornerRadius: 4,
-    fingerScoop: true,
-  });
+  const [boxCfg, setBoxCfg] = useState<BoxLidConfig>(() =>
+    initialMeta?.kind === 'boxLid'
+      ? {
+          width: 75,
+          depth: 55,
+          height: 36,
+          wall: 2.4,
+          cornerRadius: 5,
+          includeLid: true,
+          lidStyle: 'lipped',
+          tolerance: 'snug',
+          ...(initialMeta.config as Partial<BoxLidConfig>),
+        }
+      : {
+          width: 75,
+          depth: 55,
+          height: 36,
+          wall: 2.4,
+          cornerRadius: 5,
+          includeLid: true,
+          lidStyle: 'lipped',
+          tolerance: 'snug',
+        }
+  );
 
-  const [holderCfg, setHolderCfg] = useState<HolderBracketConfig>({
-    style: 'cradle',
-    width: 72,
-    depth: 68,
-    height: 55,
-    thickness: 4.5,
-    slotWidth: 38,
-    screwSize: 'M4',
-    addGussets: true,
-  });
+  const [orgCfg, setOrgCfg] = useState<OrganizerConfig>(() =>
+    initialMeta?.kind === 'organizer'
+      ? {
+          width: 140,
+          depth: 100,
+          height: 34,
+          cols: 3,
+          rows: 2,
+          wall: 2.2,
+          cornerRadius: 4,
+          fingerScoop: true,
+          ...(initialMeta.config as Partial<OrganizerConfig>),
+        }
+      : {
+          width: 140,
+          depth: 100,
+          height: 34,
+          cols: 3,
+          rows: 2,
+          wall: 2.2,
+          cornerRadius: 4,
+          fingerScoop: true,
+        }
+  );
 
-  const [elecCfg, setElecCfg] = useState<ElectronicsCaseConfig>({
-    boardPreset: 'esp32',
-    boardLength: BOARD_PRESETS.esp32.length,
-    boardWidth: BOARD_PRESETS.esp32.width,
-    innerHeight: BOARD_PRESETS.esp32.height,
-    wall: 2.2,
-    batteryBay: true,
-    ventSlots: true,
-    usbCutout: true,
-    includeLid: true,
-    tolerance: 'snug',
-  });
+  const [holderCfg, setHolderCfg] = useState<HolderBracketConfig>(() =>
+    initialMeta?.kind === 'holder'
+      ? {
+          style: 'cradle',
+          width: 72,
+          depth: 68,
+          height: 55,
+          thickness: 4.5,
+          slotWidth: 38,
+          screwSize: 'M4',
+          addGussets: true,
+          ...(initialMeta.config as Partial<HolderBracketConfig>),
+        }
+      : {
+          style: 'cradle',
+          width: 72,
+          depth: 68,
+          height: 55,
+          thickness: 4.5,
+          slotWidth: 38,
+          screwSize: 'M4',
+          addGussets: true,
+        }
+  );
+
+  const [elecCfg, setElecCfg] = useState<ElectronicsCaseConfig>(() =>
+    initialMeta?.kind === 'electronics'
+      ? {
+          boardPreset: 'esp32',
+          boardLength: BOARD_PRESETS.esp32.length,
+          boardWidth: BOARD_PRESETS.esp32.width,
+          innerHeight: BOARD_PRESETS.esp32.height,
+          wall: 2.2,
+          batteryBay: true,
+          ventSlots: true,
+          usbCutout: true,
+          includeLid: true,
+          tolerance: 'snug',
+          ...(initialMeta.config as Partial<ElectronicsCaseConfig>),
+        }
+      : {
+          boardPreset: 'esp32',
+          boardLength: BOARD_PRESETS.esp32.length,
+          boardWidth: BOARD_PRESETS.esp32.width,
+          innerHeight: BOARD_PRESETS.esp32.height,
+          wall: 2.2,
+          batteryBay: true,
+          ventSlots: true,
+          usbCutout: true,
+          includeLid: true,
+          tolerance: 'snug',
+        }
+  );
 
   const [plateCfg, setPlateCfg] = useState<NameplateConfig>({
     text: 'TOOLS',
@@ -145,18 +216,39 @@ export const GeneratorModal: React.FC<GeneratorModalProps> = ({ kind, onClose, o
   };
 
   const handleCreate = () => {
+    const gid = isEditing ? initialMeta?.groupId : undefined;
     if (kind === 'boxLid') {
       const objs = generateBoxAndLid(boxCfg);
-      onGenerate(objs, boxCfg.includeLid ? 'Created custom Box + Lid flat on bed!' : 'Created custom Box!');
+      onGenerate(
+        objs,
+        isEditing
+          ? 'Updated Box & Lid settings!'
+          : boxCfg.includeLid
+            ? 'Created custom Box + Lid flat on bed!'
+            : 'Created custom Box!',
+        gid
+      );
     } else if (kind === 'organizer') {
       const objs = generateOrganizerTray(orgCfg);
-      onGenerate(objs, `Created ${orgCfg.cols}×${orgCfg.rows} Organizer Tray!`);
+      onGenerate(
+        objs,
+        isEditing ? 'Updated Organizer Tray settings!' : `Created ${orgCfg.cols}×${orgCfg.rows} Organizer Tray!`,
+        gid
+      );
     } else if (kind === 'holder') {
       const objs = generateHolderBracket(holderCfg);
-      onGenerate(objs, 'Created reinforced Tool Holder / Bracket!');
+      onGenerate(
+        objs,
+        isEditing ? 'Updated Tool Holder / Bracket!' : 'Created reinforced Tool Holder / Bracket!',
+        gid
+      );
     } else if (kind === 'electronics') {
       const objs = generateElectronicsCase(elecCfg);
-      onGenerate(objs, 'Created Electronics Case with standoffs & cutouts!');
+      onGenerate(
+        objs,
+        isEditing ? 'Updated Electronics Enclosure!' : 'Created Electronics Case with standoffs & cutouts!',
+        gid
+      );
     } else {
       const objs = generateNameplate(plateCfg);
       onGenerate(objs, 'Created Nameplate — click Join / Apply Holes to fuse it before printing!');
@@ -180,9 +272,9 @@ export const GeneratorModal: React.FC<GeneratorModalProps> = ({ kind, onClose, o
         <div className="max-h-[70vh] space-y-3.5 overflow-y-auto p-5">
           {kind === 'boxLid' && (
             <>
-              <RangeRow label="Box Width (X)" value={boxCfg.width} min={20} max={170} onChange={(v) => setBoxCfg({ ...boxCfg, width: v })} />
-              <RangeRow label="Box Depth (Y)" value={boxCfg.depth} min={20} max={170} onChange={(v) => setBoxCfg({ ...boxCfg, depth: v })} />
-              <RangeRow label="Box Height (Z)" value={boxCfg.height} min={12} max={160} onChange={(v) => setBoxCfg({ ...boxCfg, height: v })} />
+              <RangeRow label="Box Width (X)" value={boxCfg.width} min={20} max={maxX} onChange={(v) => setBoxCfg({ ...boxCfg, width: v })} />
+              <RangeRow label="Box Depth (Y)" value={boxCfg.depth} min={20} max={maxY} onChange={(v) => setBoxCfg({ ...boxCfg, depth: v })} />
+              <RangeRow label="Box Height (Z)" value={boxCfg.height} min={12} max={maxZ} onChange={(v) => setBoxCfg({ ...boxCfg, height: v })} />
               <RangeRow label="Wall Thickness" value={boxCfg.wall} min={1.6} max={6} step={0.2} onChange={(v) => setBoxCfg({ ...boxCfg, wall: v })} />
               <RangeRow label="Corner Roundness" value={boxCfg.cornerRadius} min={0} max={16} onChange={(v) => setBoxCfg({ ...boxCfg, cornerRadius: v })} />
               <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-200">
@@ -202,9 +294,9 @@ export const GeneratorModal: React.FC<GeneratorModalProps> = ({ kind, onClose, o
 
           {kind === 'organizer' && (
             <>
-              <RangeRow label="Tray Width (X)" value={orgCfg.width} min={40} max={176} onChange={(v) => setOrgCfg({ ...orgCfg, width: v })} />
-              <RangeRow label="Tray Depth (Y)" value={orgCfg.depth} min={40} max={176} onChange={(v) => setOrgCfg({ ...orgCfg, depth: v })} />
-              <RangeRow label="Tray Height (Z)" value={orgCfg.height} min={14} max={120} onChange={(v) => setOrgCfg({ ...orgCfg, height: v })} />
+              <RangeRow label="Tray Width (X)" value={orgCfg.width} min={40} max={maxX} onChange={(v) => setOrgCfg({ ...orgCfg, width: v })} />
+              <RangeRow label="Tray Depth (Y)" value={orgCfg.depth} min={40} max={maxY} onChange={(v) => setOrgCfg({ ...orgCfg, depth: v })} />
+              <RangeRow label="Tray Height (Z)" value={orgCfg.height} min={14} max={maxZ} onChange={(v) => setOrgCfg({ ...orgCfg, height: v })} />
               <RangeRow label="Columns (Left/Right)" value={orgCfg.cols} min={1} max={6} unit="bins" onChange={(v) => setOrgCfg({ ...orgCfg, cols: v })} />
               <RangeRow label="Rows (Front/Back)" value={orgCfg.rows} min={1} max={6} unit="bins" onChange={(v) => setOrgCfg({ ...orgCfg, rows: v })} />
               <RangeRow label="Wall & Divider Thickness" value={orgCfg.wall} min={1.6} max={5} step={0.2} onChange={(v) => setOrgCfg({ ...orgCfg, wall: v })} />
@@ -397,7 +489,7 @@ export const GeneratorModal: React.FC<GeneratorModalProps> = ({ kind, onClose, o
             onClick={handleCreate}
             className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
           >
-            Add to Build Plate
+            {isEditing ? 'Update Parts' : 'Add to Build Plate'}
           </button>
         </div>
       </div>

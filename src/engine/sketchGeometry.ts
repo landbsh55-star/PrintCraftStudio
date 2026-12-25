@@ -491,21 +491,26 @@ export function validateSketch(sketchData: SketchDataV2, roundness = 0): SketchV
 }
 
 /**
- * Center SketchDataV2 around its outer bounding-box center (or keep X=0 when mirrorX is on).
+ * Center SketchDataV2 around its outer bounding-box center (or keep X=0 when mirrorX or revolve is on).
  * Returns centered SketchDataV2 plus the fallback `polygons` array (outer + holes) for backwards compatibility.
  */
 export function finalizeSketchForScene(
   sketchData: SketchDataV2,
   roundness = 0
 ): { sketchData: SketchDataV2; polygons: Point2D[][] } {
-  const outerPreview = buildSketchOuterPolygon(sketchData, roundness);
+  const mode = sketchData.mode ?? 'solid';
+  const keepXAxis = Boolean(sketchData.mirrorX || mode === 'revolve');
+  const outerPreview = buildSketchOuterPolygon(
+    mode === 'revolve' ? { ...sketchData, mirrorX: false } : sketchData,
+    roundness
+  );
   const b = computePointsBounds(outerPreview);
-  const cx = sketchData.mirrorX ? 0 : (b.minX + b.maxX) / 2;
-  const cy = (b.minY + b.maxY) / 2;
+  const cx = keepXAxis ? 0 : (b.minX + b.maxX) / 2;
+  const cy = mode === 'revolve' ? b.minY : (b.minY + b.maxY) / 2;
 
   const r2 = (v: number) => Number(v.toFixed(2));
   const centeredNodes: SketchNode[] = sketchData.nodes.map((n) => ({
-    x: sketchData.mirrorX ? Math.max(0, r2(n.x)) : r2(n.x - cx),
+    x: keepXAxis ? Math.max(0, r2(n.x)) : r2(n.x - cx),
     y: r2(n.y - cy),
     ...(n.curveBulge && Math.abs(n.curveBulge) >= 0.05 ? { curveBulge: r2(n.curveBulge) } : {}),
   }));
@@ -520,7 +525,9 @@ export function finalizeSketchForScene(
   const finalSketch: SketchDataV2 = {
     nodes: centeredNodes,
     holes: centeredHoles,
-    mirrorX: Boolean(sketchData.mirrorX),
+    mirrorX: mode === 'revolve' ? false : Boolean(sketchData.mirrorX),
+    ...(mode !== 'solid' ? { mode } : {}),
+    ...(mode === 'wall' ? { wallThickness: Math.max(0.8, sketchData.wallThickness ?? 3) } : {}),
   };
 
   const outerPoly = buildSketchOuterPolygon(finalSketch, roundness);
